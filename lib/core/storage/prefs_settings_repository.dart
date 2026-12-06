@@ -1,0 +1,254 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/tag_models.dart';
+
+class MeshSettingsSnapshot {
+  final String savedDeviceName;
+  final String? pinCode;
+  final String securityQuestion;
+  final String securityAnswer;
+  final String guardianName;
+  final String guardianPhone;
+  final String medName;
+  final String medPhone;
+  final String medParentPhone;
+  final String medAddress;
+  final String medIdName;
+  final String medIdNumber;
+  final List<String> editableHomeSlots;
+  final String notifMode;
+  final bool backgroundModeEnabled;
+  final List<CustomTagEntry> customTagEntries;
+  final Map<String, bool> tagAlertOverrides;
+  final List<ExtraDetailEntry> extraDetails;
+
+  const MeshSettingsSnapshot({
+    required this.savedDeviceName,
+    required this.pinCode,
+    required this.securityQuestion,
+    required this.securityAnswer,
+    required this.guardianName,
+    required this.guardianPhone,
+    required this.medName,
+    required this.medPhone,
+    required this.medParentPhone,
+    required this.medAddress,
+    required this.medIdName,
+    required this.medIdNumber,
+    required this.editableHomeSlots,
+    required this.notifMode,
+    required this.backgroundModeEnabled,
+    required this.customTagEntries,
+    required this.tagAlertOverrides,
+    required this.extraDetails,
+  });
+}
+
+class PrefsSettingsRepository {
+  static const String _prefDeviceName = 'offline_sos_device_name_v20';
+  static const String _prefPinCode = 'offline_sos_4digit_pin_v20';
+  static const String _prefSecQuestion = 'offline_sos_sec_question_v20';
+  static const String _prefSecAnswer = 'offline_sos_sec_answer_v20';
+  static const String _prefCustomTagEntries =
+      'offline_sos_custom_tag_entries_v20';
+  static const String _prefTagAlertMap = 'offline_sos_tag_alert_map_v20';
+  static const String _prefSlotTags = 'offline_sos_slot_tags_v20';
+  static const String _prefExtraDetails = 'offline_sos_extra_details_v20';
+  static const String _prefGuardianName =
+      'offline_sos_single_guardian_name_v20';
+  static const String _prefGuardianPhone =
+      'offline_sos_single_guardian_phone_v20';
+  static const String _prefMedName = 'offline_sos_med_name_v20';
+  static const String _prefMedPhone = 'offline_sos_med_phone_v20';
+  static const String _prefMedParentPhone = 'offline_sos_med_parent_phone_v20';
+  static const String _prefMedAddress = 'offline_sos_med_address_v20';
+  static const String _prefMedIdName = 'offline_sos_med_id_name_v20';
+  static const String _prefMedIdNumber = 'offline_sos_med_id_number_v20';
+  static const String _prefNotifMode = 'offline_sos_notif_mode_v21';
+  static const String _prefBackgroundMode = 'offline_sos_bg_mode_v21';
+
+  Future<MeshSettingsSnapshot> loadSettings({
+    required List<String> allowedSecurityQuestions,
+    required List<String> defaultHomeSlots,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+
+    final savedName = (prefs.getString(_prefDeviceName) ?? '').trim();
+    final savedPin = prefs.getString(_prefPinCode);
+    final savedQ = prefs.getString(_prefSecQuestion);
+    final savedA = prefs.getString(_prefSecAnswer) ?? '';
+    final savedTagList =
+        prefs.getStringList(_prefCustomTagEntries) ?? const <String>[];
+    final rawAlertMap = prefs.getString(_prefTagAlertMap);
+    final savedSlots = prefs.getStringList(_prefSlotTags);
+    final savedExtraList =
+        prefs.getStringList(_prefExtraDetails) ?? const <String>[];
+    final savedGName = prefs.getString(_prefGuardianName) ?? '';
+    final savedGPhone = prefs.getString(_prefGuardianPhone) ?? '';
+    final savedNotif = prefs.getString(_prefNotifMode) ?? 'both';
+    final savedBg = prefs.getBool(_prefBackgroundMode) ?? true;
+
+    final parsedTags = <CustomTagEntry>[];
+    for (final raw in savedTagList) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final entry = CustomTagEntry.fromJson(decoded);
+          if (entry.name.trim().isNotEmpty) parsedTags.add(entry);
+        }
+      } catch (_) {}
+    }
+
+    final parsedAlertMap = <String, bool>{};
+    if (rawAlertMap != null && rawAlertMap.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawAlertMap);
+        if (decoded is Map<String, dynamic>) {
+          for (final e in decoded.entries) {
+            if (e.value is bool) parsedAlertMap[e.key] = e.value as bool;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final parsedExtras = <ExtraDetailEntry>[];
+    for (final raw in savedExtraList) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          final entry = ExtraDetailEntry.fromJson(decoded);
+          if (entry.label.trim().isNotEmpty || entry.value.trim().isNotEmpty) {
+            parsedExtras.add(entry);
+          }
+        }
+      } catch (_) {}
+    }
+
+    return MeshSettingsSnapshot(
+      savedDeviceName: savedName,
+      pinCode: (savedPin != null && RegExp(r'^\d{4}$').hasMatch(savedPin))
+          ? savedPin
+          : null,
+      securityQuestion:
+          (savedQ != null && allowedSecurityQuestions.contains(savedQ))
+          ? savedQ
+          : allowedSecurityQuestions.first,
+      securityAnswer: savedA,
+      guardianName: savedGName,
+      guardianPhone: savedGPhone,
+      medName: prefs.getString(_prefMedName) ?? '',
+      medPhone: prefs.getString(_prefMedPhone) ?? '',
+      medParentPhone: prefs.getString(_prefMedParentPhone) ?? '',
+      medAddress: prefs.getString(_prefMedAddress) ?? '',
+      medIdName: prefs.getString(_prefMedIdName) ?? '',
+      medIdNumber: prefs.getString(_prefMedIdNumber) ?? '',
+      editableHomeSlots: (savedSlots != null && savedSlots.length >= 4)
+          ? savedSlots.take(4).toList()
+          : List<String>.from(defaultHomeSlots),
+      notifMode: ['both', 'alerts', 'messages', 'off'].contains(savedNotif)
+          ? savedNotif
+          : 'both',
+      backgroundModeEnabled: savedBg,
+      customTagEntries: parsedTags,
+      tagAlertOverrides: parsedAlertMap,
+      extraDetails: parsedExtras,
+    );
+  }
+
+  Future<void> saveNotifMode(String mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefNotifMode, mode);
+  }
+
+  Future<void> saveBackgroundMode(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefBackgroundMode, enabled);
+  }
+
+  Future<void> saveSlotTags(List<String> slots) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_prefSlotTags, slots);
+  }
+
+  Future<void> saveTagAlertMap(Map<String, bool> map) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefTagAlertMap, jsonEncode(map));
+  }
+
+  Future<void> saveCustomTags(List<CustomTagEntry> tags) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = tags.map((e) => jsonEncode(e.toJson())).toList();
+    await prefs.setStringList(_prefCustomTagEntries, encoded);
+  }
+
+  Future<void> saveExtraDetails(List<ExtraDetailEntry> extras) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = extras.map((e) => jsonEncode(e.toJson())).toList();
+    await prefs.setStringList(_prefExtraDetails, encoded);
+  }
+
+  Future<void> savePinAndRecovery({
+    required String pin,
+    required String question,
+    required String answer,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefPinCode, pin);
+    await prefs.setString(_prefSecQuestion, question);
+    await prefs.setString(_prefSecAnswer, answer);
+  }
+
+  Future<void> resetPin(String newPin) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefPinCode, newPin);
+  }
+
+  Future<void> saveOwnerAndPersonalDetails({
+    required String deviceName,
+    required String medName,
+    required String medPhone,
+    required String medParentPhone,
+    required String medAddress,
+    required String medIdName,
+    required String medIdNumber,
+    required List<ExtraDetailEntry> extraDetails,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefDeviceName, deviceName);
+    await prefs.setString(_prefMedName, medName);
+    await prefs.setString(_prefMedPhone, medPhone);
+    await prefs.setString(_prefMedParentPhone, medParentPhone);
+    await prefs.setString(_prefMedAddress, medAddress);
+    await prefs.setString(_prefMedIdName, medIdName);
+    await prefs.setString(_prefMedIdNumber, medIdNumber);
+    await saveExtraDetails(extraDetails);
+  }
+
+  Future<void> clearPersonalDetails() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefMedName);
+    await prefs.remove(_prefMedPhone);
+    await prefs.remove(_prefMedParentPhone);
+    await prefs.remove(_prefMedAddress);
+    await prefs.remove(_prefMedIdName);
+    await prefs.remove(_prefMedIdNumber);
+    await prefs.remove(_prefExtraDetails);
+  }
+
+  Future<void> saveGuardian({
+    required String name,
+    required String phone,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefGuardianName, name);
+    await prefs.setString(_prefGuardianPhone, phone);
+  }
+
+  Future<void> clearGuardian() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefGuardianName);
+    await prefs.remove(_prefGuardianPhone);
+  }
+}

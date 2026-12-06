@@ -45,72 +45,48 @@ Designed for emergency situations, disaster response, remote field operations, a
 ### 1. Peer-to-Peer Mesh Communication
 
 - **Offline Communication:** Works without internet or cellular connectivity.
-- **Nearby Connections:** Uses Google Nearby Connections with the `P2P_CLUSTER` strategy.
+- **Nearby Connections:** Uses Google Nearby Connections with the `P2P_CLUSTER` strategy (`com.offlinesos.mesh.v1`).
 - **Multiple Communication Technologies:** Uses Bluetooth Low Energy, Bluetooth Classic, and local Wi-Fi.
-- **Mesh Message Relaying:** Automatically forwards messages across connected devices.
-- **Multi-Hop Communication:** Supports approximately 3–7 hops depending on the active peer network.
-- **Message Deduplication:** Uses deterministic message IDs and packet tracking to prevent duplicate messages and broadcast loops.
-- **Persistent Deletion:** Maintains deleted-message tombstones using `SharedPreferences` to prevent deleted messages from reappearing after reconnection.
+- **Mesh Message Relaying:** Automatically forwards messages across connected devices via `MeshRouter` and `NearbyMeshService`.
+- **Multi-Hop Communication:** Supports 3–7 hops (`MeshRouter.computeMaxHops`) calculated dynamically based on alert priority and active peer count.
+- **Message Deduplication:** Tracks seen message IDs (`_seenIds`) to drop duplicates and eliminate broadcast echo loops.
+- **Persistent Deletion:** Maintains deleted-message tombstones (`_deletedIds`) in `PrefsMeshStorageRepository` so purged messages do not revive upon reconnect or background sync.
 
 ### 2. Emergency Alerts and Custom Tags
 
 - **Quick Emergency Actions:**
-  - SOS
-  - Location
-  - Medical
-  - Trapped
-  - Safe
-  - Chat
-  - Food / Water
-  - Shelter
-- **Priority-Based Routing:** Separates high-priority alerts from regular messages.
-- **Custom Tags:** Create operational tags such as `Evac Gate` and `Camp Alpha`.
-- **Default Notes:** Assign predefined notes to custom tags.
-- **Configurable Home Screen:** Customize four quick-action slots according to mission requirements.
+  - `SOS`
+  - `Medical`
+  - `Help`
+  - `Location`
+  - `Safe`
+  - `Chat`
+- **Priority-Based Routing:** Routes alert tags to the **Alerts** sub-tab and non-alert tags to the **Messages** sub-tab, with per-tag routing overrides.
+- **Custom Tags:** Create and edit custom tags with optional default broadcast text and custom alert routing.
+- **Configurable Home Screen:** Customize four quick-action slots on the emergency SOS grid.
 
 ### 3. Message Management
 
-- **Category-Based Styling:** Message cards use colors associated with their respective tags.
-- **Duplicate Message Folding:** Identical broadcasts from the same sender are grouped into a single card with an increment counter (`×N`).
-- **Location Highlighting:** Displays latitude and longitude using dedicated formatting.
-- **Node Information:** Highlights sender and target device information.
-- **Delivery Status:** Tracks message states:
-  - Sent
-  - Received
-  - Queued Offline
-  - Failed
-- **Bulk Selection:** Select individual messages or multiple messages.
-- **Category-Based Archiving:** Archive messages by category.
-- **Archive Management:** Unarchive or permanently delete archived messages.
+- **Category-Based Styling:** Message cards visually indicate tags with specific colors and icons.
+- **Duplicate Message Folding:** Identical broadcasts from the same sender and category are grouped into a single card with an incrementing repeat counter (`×N`).
+- **Location Highlighting:** Attaches live or cached GPS coordinates (`geolocator`) when requested or on location-enabled tags.
+- **Node Information:** Displays sender display name, timestamp, and hop count (`H0`, `H1+`).
+- **Delivery & Relay Status:** Tracks real-time delivery state (`Relayed to N peer(s)`, `Queued (0 peers reachable)`, `Delivered to <peer>`, `Direct Send Failed`, `Received`).
+- **Bulk Selection & Archiving:** Select messages individually or via **Select All**, archive by selection or category, restore from archive, or permanently delete.
+- **Configurable Archive Retention:** Automatically purges expired archived messages after `3`, `5`, `7`, `15`, or `30` days.
 
 ### 4. Background Operation and Reliability
 
-- **Foreground Service:** Uses `flutter_foreground_task` to maintain background operations.
-- **Wakelocks:** Helps prevent the device from entering sleep during active operation.
-- **Wi-Fi Locks:** Supports continued Wi-Fi operations.
-- **Quick Reset:** Reinitializes advertising and discovery and clears stale endpoint handshakes.
-- **Notification Settings:** Configure notifications to receive:
-  - Both Alerts and Messages
-  - Alerts Only
-  - Messages Only
-  - Off
-- **Automatic Message Retention:** Configure message cleanup:
-  - Never
-  - 1 Day
-  - 3 Days
-  - 7 Days
-  - 30 Days
+- **Foreground Service:** Uses `flutter_foreground_task` (`MeshForegroundService`) to maintain an active mesh status notification in the background when enabled.
+- **Connection & Discovery Lifecycle:** Handles link initiation, symmetric tie-breaking, duplicate link recovery (`8003`), peer sync, and periodic watchdog checks.
+- **Notification Routing:** `MeshNotificationService` filters incoming alerts/messages by `Alerts + Messages`, `Only Alerts`, `Only Messages`, or `Off`.
+- **UI Text Scaling:** Adjusts interface text size between `90%` and `120%` (`0.90`–`1.20`).
 
 ### 5. Identity and Medical Information
 
-- **PIN Protection:** Uses a 4-digit PIN to protect identity editing, Medical ID details, and Tech Mode.
-- **PIN Recovery:** Supports security-question-based recovery.
-- **Medical Information:** Store and broadcast important emergency information:
-  - Emergency contact
-  - Blood group
-  - Address
-  - Guardian phone numbers
-- **Guardian Quick Access:** Provides access to emergency guardian contact information without entering the PIN.
+- **4-Digit PIN Lock:** Protects personal/medical details, guardian info, and tag customization.
+- **PIN Recovery:** Supports PIN reset via a security question and answer.
+- **Personal, Medical & Guardian Details:** Stores display name, full name, phone number, emergency/parent phone, address, ID/medical note, dynamic extra fields, and guardian contact details.
 
 ---
 
@@ -124,6 +100,8 @@ offline_sos/
 │   │   ├── src/main/
 │   │   │   ├── AndroidManifest.xml
 │   │   │   └── res/
+│   │   │       └── drawable/
+│   │   │           └── ic_notification.png
 │   │   └── build.gradle.kts
 │   └── build.gradle.kts
 │
@@ -132,9 +110,35 @@ offline_sos/
 │       └── app_icon.png
 │
 ├── lib/
-│   └── main.dart
+│   ├── main.dart
+│   ├── core/
+│   │   ├── models/
+│   │   │   ├── sos_message.dart
+│   │   │   └── tag_models.dart
+│   │   ├── network/
+│   │   │   ├── mesh_router.dart
+│   │   │   └── nearby_mesh_service.dart
+│   │   ├── services/
+│   │   │   ├── mesh_foreground_service.dart
+│   │   │   ├── mesh_location_service.dart
+│   │   │   └── mesh_notification_service.dart
+│   │   └── storage/
+│   │       ├── mesh_storage_repository.dart
+│   │       └── prefs_settings_repository.dart
+│   └── features/
+│       ├── archive/
+│       │   └── archive_tab.dart
+│       ├── emergency/
+│       │   └── emergency_tab.dart
+│       ├── identity/
+│       │   └── identity_tab.dart
+│       ├── messages/
+│       │   └── messages_tab.dart
+│       └── settings/
+│           └── settings_tab.dart
 │
 ├── test/
+│   ├── mesh_router_and_storage_test.dart
 │   └── widget_test.dart
 │
 ├── .gitignore
@@ -145,22 +149,29 @@ offline_sos/
 
 ### Important Files
 
-| File                       | Description                                                  |
-| -------------------------- | ------------------------------------------------------------ |
-| `lib/main.dart`            | Main application logic, networking, state management, and UI |
-| `AndroidManifest.xml`      | Android permissions and service configuration                |
-| `assets/icon/app_icon.png` | Application icon                                             |
-| `pubspec.yaml`             | Dependencies and asset configuration                         |
-| `analysis_options.yaml`    | Dart lint and analysis rules                                 |
-| `test/widget_test.dart`    | Flutter widget tests                                         |
+| File                                               | Description                                                                      |
+| -------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `lib/main.dart`                                    | App entrypoint, state coordination, mesh lifecycle, and tab wiring               |
+| `lib/core/models/sos_message.dart`                 | `SosMessage` model, binary/JSON serialization, and time/alert helpers            |
+| `lib/core/models/tag_models.dart`                  | `MeshTagItem`, `CustomTagEntry`, and `ExtraDetailEntry` models                   |
+| `lib/core/network/mesh_router.dart`                | Hop-limit calculation (`3`–`7`), duplicate/tombstone checks, and sync forwarding |
+| `lib/core/network/nearby_mesh_service.dart`        | Nearby Connections advertising, discovery, link initiation, and payload transfer |
+| `lib/core/services/mesh_foreground_service.dart`   | Background foreground service management via `flutter_foreground_task`           |
+| `lib/core/services/mesh_location_service.dart`     | GPS position lookup with cached/last-known fallback via `geolocator`             |
+| `lib/core/services/mesh_notification_service.dart` | Local alert/message notifications via `flutter_local_notifications`              |
+| `lib/core/storage/mesh_storage_repository.dart`    | Message history, archive retention, and tombstone persistence abstraction        |
+| `lib/core/storage/prefs_settings_repository.dart`  | Identity, PIN, guardian, tag routing, and app settings persistence               |
+| `lib/features/*/*_tab.dart`                        | Modular UI views for SOS, Feed, Archive, Identity, and Settings                  |
+| `test/mesh_router_and_storage_test.dart`           | Unit tests for `MeshRouter` and `PrefsMeshStorageRepository`                     |
+| `test/widget_test.dart`                            | Widget tests for navigation and UI tab rendering                                 |
+| `android/app/src/main/AndroidManifest.xml`         | Android permissions, foreground service declaration, and notification metadata   |
+| `pubspec.yaml`                                     | Dependencies and asset configuration                                             |
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-
-Install the following development tools:
 
 | Requirement     | Version                   |
 | --------------- | ------------------------- |
@@ -177,7 +188,6 @@ A physical Android device is recommended for testing Bluetooth, Wi-Fi, and Nearb
 
 ```bash
 git clone https://github.com/aks242424/offline_sos.git
-
 cd offline_sos
 ```
 
@@ -222,75 +232,70 @@ flutter run
 ### 1. First-Time Setup
 
 1. Launch Offline SOS.
-2. Grant the requested permissions:
+2. Grant requested runtime permissions:
    - Location / GPS
-   - Bluetooth
+   - Bluetooth & Nearby Wi-Fi Devices
    - Notifications
-3. Navigate to **Settings → Owner**.
-4. Configure your display name.
-5. Set your 4-digit PIN and security question.
+3. Navigate to **Identity** to set your display name, guardian details, personal/medical info, and optional 4-digit PIN lock.
+4. Navigate to **Settings** to configure notification mode, background mesh service, text scaling, and tag routing.
 
 ### 2. Send an Emergency Broadcast
 
-1. Open the Emergency screen.
-2. Select an emergency tag, such as `SOS`, `Medical`, or `Location`.
+1. Open the **SOS** tab.
+2. Select a tag (`SOS`, `Medical`, `Help`, `Location`, `Safe`, `Chat`, or a custom tag), or configure slot tags.
 3. Enter an optional custom message.
-4. Tap the main broadcast button.
-5. The message is sent to connected mesh peers.
+4. Tap the primary broadcast button or location-attached send action.
+5. Check the delivery/relay status indicator directly on the message card.
 
 ### 3. Send a Direct Message
 
-1. Tap **Direct Device** above the message input field.
-2. Select an active device.
-3. Choose **Send Direct** or **Send Location**.
+1. Tap **Direct Device** on the **SOS** tab when peers are connected.
+2. Choose a connected peer or keep mesh broadcast selected.
+3. Send the message to target that specific node.
 
 ### 4. Manage Messages
 
-1. Open the **Messages** tab.
-2. Switch between **Alerts** and **Messages**.
-3. Select individual messages or use **Select All**.
-4. Tap **Archive (N)** to archive selected messages.
-5. Use **By Category** to archive messages belonging to a specific tag.
+1. Open the **Feed** tab.
+2. Switch between **Alerts** and **Messages**, filter by tag, or select items individually / with **Select All**.
+3. Archive selected messages or archive an entire category at once.
 
 ### 5. Manage Archived Messages
 
 1. Open the **Archive** tab.
-2. Select a message.
-3. Choose **Unarchive** or **Delete**.
-4. For multiple messages, use the batch selection options.
+2. Choose the auto-delete retention period (`3`, `5`, `7`, `15`, or `30` days).
+3. Restore or permanently delete archived messages individually or in batch.
 
 ---
 
 ## Technology Stack
 
-| Technology                | Purpose                                         |
-| ------------------------- | ----------------------------------------------- |
-| Flutter                   | Application development framework               |
-| Dart                      | Programming language                            |
-| Google Nearby Connections | Peer-to-peer device discovery and communication |
-| Bluetooth Low Energy      | Nearby device discovery                         |
-| Bluetooth Classic         | Wireless communication                          |
-| Wi-Fi                     | Local peer-to-peer connectivity                 |
-| SharedPreferences         | Local persistent storage                        |
-| flutter_foreground_task   | Foreground service management                   |
+| Technology                                | Purpose                                                                      |
+| ----------------------------------------- | ---------------------------------------------------------------------------- |
+| Flutter & `material_ui`                   | Application UI framework and Material design components                      |
+| Dart                                      | Primary programming language                                                 |
+| `nearby_connections`                      | Peer-to-peer device discovery, link negotiation, and binary payload transfer |
+| `geolocator`                              | GPS / location coordinates with cached fallback                              |
+| `shared_preferences`                      | Local persistence for messages, tombstones, and configuration                |
+| `flutter_foreground_task`                 | Android foreground service management                                        |
+| `flutter_local_notifications`             | System notifications for incoming mesh alerts and messages                   |
+| `permission_handler` & `device_info_plus` | Runtime permission handling and hardware device identification               |
 
 ---
 
 ## Android Permissions
 
-The application uses Android permissions required for nearby device discovery, communication, and background operation.
+The application declares and requests Android permissions required for nearby device discovery, communication, and background operation.
 
-| Permission             | Purpose                                                   |
-| ---------------------- | --------------------------------------------------------- |
-| `BLUETOOTH_SCAN`       | Discover nearby Bluetooth devices                         |
-| `BLUETOOTH_CONNECT`    | Connect and communicate with Bluetooth devices            |
-| `BLUETOOTH_ADVERTISE`  | Advertise device availability                             |
-| `ACCESS_FINE_LOCATION` | Support location-dependent Bluetooth and Wi-Fi operations |
-| `NEARBY_WIFI_DEVICES`  | Support nearby Wi-Fi operations on Android 13+            |
-| `FOREGROUND_SERVICE`   | Support foreground services                               |
-| `POST_NOTIFICATIONS`   | Display notifications and background service status       |
-
-Actual permissions depend on Android version, target SDK, and the underlying Nearby Connections implementation.
+| Permission                                                   | Purpose                                                                 |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `BLUETOOTH_SCAN`                                             | Discover nearby Bluetooth devices                                       |
+| `BLUETOOTH_CONNECT`                                          | Connect and communicate with Bluetooth devices                          |
+| `BLUETOOTH_ADVERTISE`                                        | Advertise device availability to nearby nodes                           |
+| `NEARBY_WIFI_DEVICES`                                        | Support nearby Wi-Fi operations on Android 13+                          |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION`            | Required for BLE/Wi-Fi scanning and GPS coordination                    |
+| `FOREGROUND_SERVICE` & `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Maintain background mesh relay operations                               |
+| `POST_NOTIFICATIONS`                                         | Post incoming alert notifications and background service status         |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`                       | Request battery optimization exemptions for continuous field operations |
 
 ---
 
@@ -298,7 +303,7 @@ Actual permissions depend on Android version, target SDK, and the underlying Nea
 
 ### 1. Build Split-ABI APKs
 
-Recommended for smaller APK downloads.
+Recommended for smaller individual APK downloads.
 
 ```bash
 flutter build apk --release --split-per-abi
@@ -316,7 +321,7 @@ Output directory:
 build/app/outputs/flutter-apk/
 ```
 
-For modern Android devices, the ARM64 APK is generally recommended:
+For modern Android devices:
 
 ```text
 app-arm64-v8a-release.apk
@@ -324,7 +329,7 @@ app-arm64-v8a-release.apk
 
 ### 2. Build Universal APK
 
-Generates a single APK containing supported architectures.
+Generates a single APK containing all supported architectures.
 
 ```bash
 flutter build apk --release
@@ -350,13 +355,11 @@ Output:
 build/app/outputs/bundle/release/app-release.aab
 ```
 
-**Note:** Configure release signing credentials before distributing production builds.
-
 ---
 
 ## Testing
 
-Run Flutter tests:
+Run unit and widget tests:
 
 ```bash
 flutter test
@@ -368,17 +371,18 @@ Run static code analysis:
 flutter analyze
 ```
 
-For actual mesh communication testing, use multiple physical Android devices with Bluetooth and Wi-Fi enabled.
+For real-world mesh communication testing, use multiple physical Android devices with Bluetooth, Wi-Fi, and Location enabled.
 
 ---
 
 ## Limitations
 
-- Mesh communication depends on nearby devices running compatible application functionality.
-- Communication range depends on Bluetooth and Wi-Fi hardware, environmental conditions, and device capabilities.
-- Background execution is subject to Android battery optimization and foreground-service restrictions.
-- Android emulators are not suitable for reliable physical mesh networking tests.
-- Message delivery depends on available peer connections and successful forwarding between nodes.
+- Mesh communication requires nearby devices running compatible application versions.
+- Communication range depends on Bluetooth and Wi-Fi hardware, terrain, physical barriers, and device capabilities.
+- Background execution remains subject to OEM-specific aggressive battery management.
+- Android emulators are not suitable for testing physical wireless mesh links.
+- Local persistence currently uses `SharedPreferences`, which is lightweight and fast for field logs but unindexed for high-volume relational querying.
+- Message delivery depends on available peer paths and intermediate store-and-forward nodes.
 
 ---
 
