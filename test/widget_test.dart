@@ -7,7 +7,9 @@ import 'package:offline_sos/core/models/tag_models.dart';
 import 'package:offline_sos/core/ui/feed_theme_presets.dart';
 import 'package:offline_sos/core/ui/futuristic_widgets.dart';
 import 'package:offline_sos/core/ui/mesh_theme.dart';
+import 'package:offline_sos/core/utils/display_formatters.dart';
 import 'package:offline_sos/features/emergency/emergency_tab.dart';
+import 'package:offline_sos/features/messages/message_entry_card.dart';
 import 'package:offline_sos/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -167,6 +169,22 @@ void main() {
         timestamp: DateTime.now().toIso8601String(),
         deliveryStatus: 'Relayed to 1 peer',
       );
+      final archivedMsg = SosMessage(
+        messageId: 'msg-arch-1',
+        senderNode: 'Relay-3',
+        senderRole: 'Peer',
+        isDirect: false,
+        category: 'Safe',
+        routeAsAlert: false,
+        text: 'Camp perimeter secure',
+        includesLocation: false,
+        lat: null,
+        lng: null,
+        hopCount: 1,
+        timestamp: DateTime.now().toIso8601String(),
+        deliveryStatus: 'Received',
+        isArchived: true,
+      );
 
       SharedPreferences.setMockInitialValues({
         'offline_sos_text_scale_v20': 1.20,
@@ -180,6 +198,7 @@ void main() {
         'offline_sos_messages_v20': [
           jsonEncode(sentMsg.toJson()),
           jsonEncode(receivedMsg.toJson()),
+          jsonEncode(archivedMsg.toJson()),
         ],
       });
 
@@ -233,6 +252,35 @@ void main() {
       expect(find.text('Need water near North Gate'), findsOneWidget);
       expect(find.textContaining('[GPS'), findsNothing);
       expect(find.text('12.9716, 77.5946'), findsOneWidget);
+      // Verify Line 1 (Status + Tags) stays on 1 row above Line 2 (Date·Time + GPS)
+      final fieldCardFinder = find.ancestor(
+        of: find.text('FieldUnit-2'),
+        matching: find.byType(MessageEntryCard),
+      );
+      final gpsCenter = tester.getCenter(
+        find.descendant(
+          of: fieldCardFinder,
+          matching: find.text('12.9716, 77.5946'),
+        ),
+      );
+      final timeCenter = tester.getCenter(
+        find.descendant(
+          of: fieldCardFinder,
+          matching: find.textContaining(RegExp(r'\d{2} \w{3} \d{2} · \d{1,2}:\d{2}')),
+        ),
+      );
+      final statusCenter = tester.getCenter(
+        find.descendant(
+          of: fieldCardFinder,
+          matching: find.text('Relayed to 1 peer'),
+        ),
+      );
+      final tagCenter = tester.getCenter(
+        find.descendant(of: fieldCardFinder, matching: find.text('SOS')),
+      );
+      expect((statusCenter.dy - tagCenter.dy).abs(), lessThan(4.0));
+      expect((timeCenter.dy - gpsCenter.dy).abs(), lessThan(4.0));
+      expect(gpsCenter.dy, greaterThan(statusCenter.dy));
       await tester.tap(find.text('FieldUnit-2'));
       await tester.pump(const Duration(milliseconds: 350));
       expect(tester.takeException(), isNull);
@@ -240,12 +288,30 @@ void main() {
       Navigator.of(tester.element(find.text('Reply'))).pop();
       await tester.pump(const Duration(milliseconds: 350));
 
-      // Archive / Storage Tab
+      // Archive / Storage Tab + Vault bottom Select All / Delete All + Never Retention option
       await tester.tap(find.byKey(const ValueKey<String>('nav_tab_archive')));
       await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       expect(find.text('Archive Vault'), findsOneWidget);
       expect(find.text('Stored'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('archive_vault_select_all')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('archive_vault_delete_all')),
+        findsOneWidget,
+      );
+      expect(find.text('Select All'), findsOneWidget);
+      expect(find.text('Delete All'), findsOneWidget);
+      await tester.tap(find.text('7d purge'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Never'), findsOneWidget);
+      expect(find.text('5 days'), findsNothing);
+      Navigator.of(tester.element(find.text('Never'))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.tap(find.byKey(const ValueKey<String>('archive_filter_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -347,7 +413,7 @@ void main() {
     },
   );
 
-  testWidgets('PIN prompts every time for protected actions while showing basic Name, Phone & Address', (
+  testWidgets('PIN protects clinical ID, allows viewing Guardian without PIN, and locks after 5 wrong attempts', (
     tester,
   ) async {
     SharedPreferences.setMockInitialValues({
@@ -357,6 +423,9 @@ void main() {
       'offline_sos_med_address_v20': 'Sector 14, Delhi',
       'offline_sos_med_blood_group_v1': 'AB-',
       'offline_sos_med_medications_v1': 'Insulin',
+      'offline_sos_single_guardian_name_v20': 'Priya Sharma',
+      'offline_sos_single_guardian_phone_v20': '+91 9822233344',
+      'offline_sos_single_guardian_rel_v1': 'Mother',
     });
 
     await tester.pumpWidget(const OfflineSosApp());
@@ -381,6 +450,29 @@ void main() {
     expect(find.text('AB-'), findsNothing);
     expect(find.text('Insulin'), findsNothing);
 
+    // Guardian Contact details are visible immediately without entering PIN
+    await tester.scrollUntilVisible(
+      find.text('Priya Sharma'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Priya Sharma'), findsOneWidget);
+    expect(find.text('+91 9822233344'), findsOneWidget);
+    expect(find.text('Mother'), findsOneWidget);
+
+    // Editing Guardian still requires PIN
+    await tester.tap(find.text('Edit Guardian'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Enter 4-Digit PIN'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Unlock clinical medical ID with correct PIN
+    await tester.scrollUntilVisible(
+      find.text('View (PIN)'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.ensureVisible(find.text('View (PIN)').first);
     await tester.pump();
     await tester.tap(find.text('View (PIN)').first);
@@ -398,8 +490,8 @@ void main() {
     expect(find.text('AB-'), findsOneWidget);
     expect(find.text('Insulin'), findsOneWidget);
 
-    // Protected actions like Change PIN must prompt for PIN again every time
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, 400));
+    // Protected actions like Manage PIN -> Wrong PIN Lockout option & 5-try lockout
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 500));
     await tester.pump();
     await tester.ensureVisible(find.text('Manage PIN'));
     await tester.pump();
@@ -407,14 +499,29 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('Change PIN'), findsOneWidget);
+    expect(find.text('Wrong PIN Lockout'), findsOneWidget);
     expect(find.text('Forgot PIN'), findsOneWidget);
     expect(find.text('Remove PIN'), findsOneWidget);
     await tester.ensureVisible(find.text('Change PIN'));
     await tester.pump();
     await tester.tap(find.text('Change PIN'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Enter 4-Digit PIN'), findsOneWidget);
+
+    // 5 wrong PIN attempts trigger PIN Locked screen
+    for (int attempt = 1; attempt <= 4; attempt++) {
+      await tester.enterText(find.byType(TextField).last, '9999');
+      await tester.tap(find.text('Confirm'));
+      await tester.pump();
+      expect(find.textContaining('${5 - attempt} attempt'), findsOneWidget);
+    }
+    await tester.enterText(find.byType(TextField).last, '9999');
+    await tester.tap(find.text('Confirm'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('PIN Locked'), findsOneWidget);
+    await tester.tap(find.text('OK'));
+    await tester.pump(const Duration(milliseconds: 250));
   });
 
   testWidgets('Feed deterministic sender colors, Direct Chat target picker, and Preferences search render cleanly', (
@@ -442,26 +549,143 @@ void main() {
 
     await tester.tap(find.text('Chat (0)'));
     await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Broadcast'), findsOneWidget);
     expect(find.text('All Mesh'), findsOneWidget);
-    expect(find.text('Broadcast · All Mesh'), findsOneWidget);
+    expect(find.byKey(const ValueKey<String>('direct_chat_tags_button')), findsOneWidget);
     expect(find.text('GPS'), findsOneWidget);
-    expect(find.text('Send'), findsOneWidget);
+    expect(find.text('Enter message…'), findsOneWidget);
     await tester.tap(find.text('GPS'));
     await tester.pump();
     expect(find.text('GPS On'), findsOneWidget);
+    await tester.tap(find.text('GPS On'));
+    await tester.pump();
+    expect(find.text('GPS'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey<String>('direct_chat_target_button')));
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Select Chat Target'), findsOneWidget);
     expect(find.text('All Mesh Peers'), findsOneWidget);
-    expect(find.text('CONNECTED DEVICES'), findsOneWidget);
+    expect(find.text('CONNECTED DEVICES (0)'), findsOneWidget);
     Navigator.of(tester.element(find.text('Select Chat Target'))).pop();
     await tester.pump(const Duration(milliseconds: 350));
 
-    // Open Settings -> Tags & Preset Messages (fixed built-in routing + 3 preset options + PIN-gated custom routing)
+    // Open Row 2 Tags picker directly -> verify BUILT-IN TAGS & CUSTOM TAGS lists
+    await tester.tap(find.byKey(const ValueKey<String>('direct_chat_tags_button')));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Chat Tags'), findsOneWidget);
+    expect(find.text('BUILT-IN TAGS'), findsOneWidget);
+    expect(find.text('CUSTOM TAGS'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Open Compose Dialog -> choose multiple visual tags ('SOS' & 'Help') -> verify stays in Chat (visual only)
+    await tester.tap(find.byKey(const ValueKey<String>('direct_chat_compose_trigger')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Tags · Chat'), findsNWidgets(2));
+    expect(find.text('SEND'), findsOneWidget);
+    await tester.tap(find.text('Tags · Chat').last);
+    await tester.pump();
+    expect(
+      find.text('Select multiple tags · Display only (stays in Chat)'),
+      findsOneWidget,
+    );
+    expect(find.text('BUILT-IN TAGS'), findsOneWidget);
+    expect(find.text('CUSTOM TAGS'), findsOneWidget);
+    await tester.tap(find.text('SOS').last);
+    await tester.pump();
+    expect(find.text('Tags · Chat +1'), findsNWidgets(2));
+    await tester.tap(find.text('Help').last);
+    await tester.pump();
+    expect(find.text('Tags · Chat +2'), findsNWidgets(2));
+    await tester.tap(find.text('Chat').last);
+    await tester.pump();
+    expect(find.text('Tags · SOS +1'), findsNWidgets(2));
+    await tester.enterText(find.byType(TextField).last, 'Camp check-in ok');
+    await tester.pump();
+    await tester.tap(find.text('SEND'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Alerts (0)'), findsOneWidget);
+    expect(find.text('Chat (1)'), findsOneWidget);
+    expect(find.text('Camp check-in ok'), findsOneWidget);
+    expect(find.text('SOS'), findsOneWidget);
+    expect(find.text('Help'), findsOneWidget);
+    expect(find.text('No GPS'), findsOneWidget);
+
+    // Open Settings -> Button-list Text Size (50%..200%) & Date/Time/Location picker
     await tester.tap(find.byKey(const ValueKey<String>('nav_tab_settings')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Mesh Configuration'), findsNothing);
+    expect(find.text('Privacy & About'), findsNothing);
+    expect(find.text('Text Size'), findsOneWidget);
+    await tester.tap(find.text('Text Size'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Select Text Size'), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget);
+    expect(find.text('200%'), findsOneWidget);
+    await tester.tap(find.text('150%'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('150%'), findsOneWidget);
+    await tester.tap(find.text('Text Size'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('100%').last);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    await tester.tap(find.text('Date, Time & Location'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('LIVE MESSAGE PREVIEW'), findsOneWidget);
+    expect(find.text('Date Format'), findsOneWidget);
+    expect(find.text('Time Format'), findsOneWidget);
+    expect(find.text('Location Format'), findsOneWidget);
+    expect(find.text('2026-12-07'), findsNothing);
+    await tester.tap(find.text('Time Format'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Select Time Format'), findsOneWidget);
+    await tester.tap(find.text('13:30 (24h)'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('07 Dec 26 · 13:30'), findsWidgets);
+    await tester.tap(find.text('Time Format'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('1:30 PM (12h)'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.ensureVisible(find.text('Done'));
+    await tester.pump();
+    await tester.tap(find.text('Done'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    // Check normal-user Permissions dialog (Location, Bluetooth, Nearby Wi-Fi, Notifications)
+    await tester.scrollUntilVisible(
+      find.text('Permissions'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Permissions'));
+    await tester.pump();
+    await tester.tap(find.text('Permissions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('App Permissions'), findsOneWidget);
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.text('Bluetooth'), findsOneWidget);
+    expect(find.text('Bluetooth Advertise'), findsNothing);
+    expect(find.text('Battery Exemption'), findsNothing);
+    Navigator.of(tester.element(find.text('App Permissions'))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Open Settings -> Tags & Preset Messages (fixed built-in routing + 3 preset options + PIN-gated custom routing)
+    await tester.scrollUntilVisible(
+      find.text('Tags & Preset Messages'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('Tags & Preset Messages'));
+    await tester.pump();
     await tester.tap(find.text('Tags & Preset Messages'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
@@ -511,6 +735,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     // Open Settings -> Search Preferences
+    await tester.scrollUntilVisible(
+      find.byTooltip('Search Preferences'),
+      -200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.byTooltip('Search Preferences'));
     await tester.pump();
     await tester.enterText(find.byType(TextField).last, 'Battery');
@@ -525,6 +754,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Set Security PIN'), findsOneWidget);
     expect(find.text('Save PIN'), findsOneWidget);
+  });
+
+  test('MeshDisplayFormats formats dates, AM/PM vs 24h time, and GPS presets independently', () {
+    final dt = DateTime(2026, 12, 7, 13, 30);
+    const defaults = MeshDisplayFormats();
+    expect(defaults.formatDate(dt), '07 Dec 26');
+    expect(defaults.formatTime(dt), '1:30 PM');
+    expect(defaults.formatDateTime(dt), '07 Dec 26 · 1:30 PM');
+    expect(defaults.formatCoords(26.74123, 83.37981), '26.7412, 83.3798');
+
+    const altFormats = MeshDisplayFormats(
+      dateFormat: MeshDateFormat.isoYyyyMmDd,
+      timeFormat: MeshTimeFormat.h24,
+      locationFormat: MeshLocationFormat.compass,
+    );
+    expect(altFormats.formatDateTime(dt), '2026-12-07 · 13:30');
+    expect(altFormats.formatCoords(26.74123, -83.37981), '26.7412° N, 83.3798° W');
   });
 
   test('OfflineSosColors.lerp interpolates custom theme tokens', () {
@@ -683,5 +929,44 @@ void main() {
     final meshOffline = tileFill('status_tile_mesh');
     expect(meshOffline, isNot(meshConnected));
     expect(meshOffline, isNot(meshScanning));
+  });
+
+  test('SosMessage multi-tag serialization preserves allTags and backward compatibility', () {
+    const legacy = SosMessage(
+      messageId: 'm-legacy',
+      senderNode: 'NodeA',
+      senderRole: 'Owner',
+      isDirect: false,
+      category: 'Safe',
+      routeAsAlert: true,
+      text: 'All clear',
+      includesLocation: false,
+      lat: null,
+      lng: null,
+      hopCount: 0,
+      timestamp: '2026-12-07T08:00:00.000',
+    );
+    expect(legacy.allTags, ['Safe']);
+
+    final multi = SosMessage(
+      messageId: 'm-multi',
+      senderNode: 'NodeA',
+      senderRole: 'Owner',
+      isDirect: true,
+      category: 'SOS',
+      tags: const ['SOS', 'Help', 'TeamTag'],
+      routeAsAlert: false,
+      text: 'Multi badge check',
+      includesLocation: false,
+      lat: null,
+      lng: null,
+      hopCount: 0,
+      timestamp: '2026-12-07T08:01:00.000',
+    );
+    final decoded = SosMessage.fromBytes(multi.toBytes());
+    expect(decoded, isNotNull);
+    expect(decoded!.allTags, ['SOS', 'Help', 'TeamTag']);
+    expect(decoded.routeAsAlert, isFalse);
+    expect(decoded.isAlertItem, isFalse);
   });
 }

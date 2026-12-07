@@ -18,6 +18,7 @@ import 'core/services/mesh_notification_service.dart';
 import 'core/storage/mesh_storage_repository.dart';
 import 'core/storage/prefs_settings_repository.dart';
 import 'core/ui/mesh_theme.dart';
+import 'core/utils/display_formatters.dart';
 import 'features/archive/archive_tab.dart';
 import 'features/diagnostics/mesh_diagnostics_screen.dart';
 import 'features/emergency/emergency_tab.dart';
@@ -108,7 +109,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     with WidgetsBindingObserver {
   static const String _prefTextScale = 'offline_sos_text_scale_v20';
   static const String _prefAvatarIndex = 'offline_sos_avatar_idx_v1';
-  static const List<int> _retentionOptions = [3, 5, 7, 15, 30];
+  static const List<int> _retentionOptions = [3, 7, 15, 30, 0];
 
   static const List<String> _securityQuestions = [
     'What is your favorite food?',
@@ -192,7 +193,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       defaultValue: 'Sharing my current GPS coordinates',
       icon: Icons.location_on_rounded,
       color: Color(0xFF22C55E),
-      sendAsAlert: false,
+      sendAsAlert: true,
       isLocation: true,
       presetMessages: [
         'Sharing my current GPS coordinates',
@@ -206,7 +207,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       defaultValue: 'Checked in — I am safe and accounted for',
       icon: Icons.verified_user_rounded,
       color: Color(0xFF3B82F6),
-      sendAsAlert: false,
+      sendAsAlert: true,
       presetMessages: [
         'Checked in — I am safe and accounted for',
         'Reached safety with family — no injuries reported.',
@@ -233,7 +234,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       defaultValue: 'At safe shelter / assembly point',
       icon: Icons.night_shelter_rounded,
       color: Color(0xFF14B8A6),
-      sendAsAlert: false,
+      sendAsAlert: true,
       isLocation: true,
       presetMessages: [
         'At safe shelter / assembly point',
@@ -260,7 +261,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       defaultValue: 'Battery critical — device may go offline soon',
       icon: Icons.battery_alert_rounded,
       color: Color(0xFFA855F7),
-      sendAsAlert: false,
+      sendAsAlert: true,
       presetMessages: [
         'Battery critical — device may go offline soon',
         'Switching to low-power mode (<15% battery left).',
@@ -310,9 +311,17 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   String _savedDeviceName = '';
   String _fallbackNodeId = 'NODE';
 
+  static const MethodChannel _platformChannel = MethodChannel(
+    'com.offlinesos.mesh/platform',
+  );
+
   String? _pinCode;
   String _securityQuestion = _securityQuestions.first;
   String _securityAnswer = '';
+  int _pinLockDurationSeconds =
+      PrefsSettingsRepository.defaultPinLockDurationSeconds;
+  int _pinFailedAttempts = 0;
+  int _pinLockedUntilMs = 0;
 
   String _guardianName = '';
   String _guardianPhone = '';
@@ -332,6 +341,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   double _textScale = 1.0;
   int? _avatarIndex;
+  MeshDisplayFormats _displayFormats = MeshDisplayFormats.defaults;
   String _notifMode = 'both';
   bool _backgroundModeEnabled = true;
   bool _bluetoothOn = false;
@@ -547,8 +557,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     return _tagFor(tagName).sendAsAlert;
   }
 
-  // Built-in tags follow real-life Alert/Chat rules; custom tags honor PIN-protected overrides.
+  // Messages sent from Chat/Direct composer always stay in Chat regardless of visual tag.
+  // Alerts from SOS Home follow built-in Alert rules or PIN-protected custom tag overrides.
   bool _messageIsAlert(SosMessage m) {
+    if (m.isDirect || !m.routeAsAlert) return false;
     if (_isBuiltInTagName(m.category)) {
       return _tagFor(m.category).sendAsAlert;
     }
@@ -588,12 +600,26 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
     if (!mounted) return;
     setState(() {
-      _textScale = savedScale.clamp(0.90, 1.20);
+      _textScale = savedScale.clamp(0.50, 2.00);
       _avatarIndex = prefs.getInt(_prefAvatarIndex);
+      _displayFormats = MeshDisplayFormats(
+        dateFormat: MeshDisplayFormats.dateFromKey(
+          prefs.getString(MeshDisplayFormats.prefDateKey),
+        ),
+        timeFormat: MeshDisplayFormats.timeFromKey(
+          prefs.getString(MeshDisplayFormats.prefTimeKey),
+        ),
+        locationFormat: MeshDisplayFormats.locationFromKey(
+          prefs.getString(MeshDisplayFormats.prefLocationKey),
+        ),
+      );
       _savedDeviceName = settings.savedDeviceName;
       _pinCode = settings.pinCode;
       _securityQuestion = settings.securityQuestion;
       _securityAnswer = settings.securityAnswer;
+      _pinLockDurationSeconds = settings.pinLockDurationSeconds;
+      _pinFailedAttempts = settings.pinFailedAttempts;
+      _pinLockedUntilMs = settings.pinLockedUntilMs;
       _guardianName = settings.guardianName;
       _guardianPhone = settings.guardianPhone;
       _guardianRelationship = settings.guardianRelationship;
@@ -673,6 +699,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   }
 
   Future<void> _sweepExpiredArchives() async {
+    if (_autoDeleteDays <= 0) return;
     final cutoff = DateTime.now().subtract(Duration(days: _autoDeleteDays));
     final expiredIds = _allMessages
         .where((m) => m.isArchived && m.parsedTime.isBefore(cutoff))
@@ -743,10 +770,99 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   bool _hasPinSet() =>
       _pinCode != null && RegExp(r'^\d{4}$').hasMatch(_pinCode!);
 
+  String _formatLockRemaining(int totalSeconds) {
+    final safe = totalSeconds < 1 ? 1 : totalSeconds;
+    if (safe >= 60) {
+      final mins = safe ~/ 60;
+      final secs = safe % 60;
+      return secs == 0 ? '${mins}m' : '${mins}m ${secs}s';
+    }
+    return '${safe}s';
+  }
+
+  Future<void> _showPinLockedDialog(int lockedUntilMs) async {
+    Timer? tickTimer;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          tickTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+            if (!ctx.mounted) {
+              tickTimer?.cancel();
+              return;
+            }
+            if (DateTime.now().millisecondsSinceEpoch >= lockedUntilMs) {
+              tickTimer?.cancel();
+              Navigator.pop(ctx);
+            } else {
+              setLocal(() {});
+            }
+          });
+
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          final remSec = ((lockedUntilMs - nowMs) / 1000).ceil().clamp(1, 86400);
+          final c = OfflineSosTheme.colorsOf(ctx);
+          return AlertDialog(
+            backgroundColor: c.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+            title: Row(
+              children: [
+                Icon(Icons.lock_clock_rounded, color: c.danger, size: 22),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('PIN Locked')),
+              ],
+            ),
+            content: Text(
+              'Too many wrong PIN attempts (${PrefsSettingsRepository.maxPinAttempts}/${PrefsSettingsRepository.maxPinAttempts}). Try again in ${_formatLockRemaining(remSec)}.',
+              style: TextStyle(fontSize: 13, color: c.textSecondary),
+            ),
+            actions: [
+              ElevatedButton(
+                onPressed: () {
+                  tickTimer?.cancel();
+                  Navigator.pop(ctx);
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: c.accent,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('OK'),
+              ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(() => tickTimer?.cancel());
+  }
+
+  /// Enforces a 5-attempt wrong-PIN limit before locking PIN checks for the
+  /// user-configured duration (persisted across restarts).
   Future<bool> _ensureIdentityUnlocked({String? reason}) async {
     if (!_hasPinSet()) return true;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_pinLockedUntilMs > nowMs) {
+      await _showPinLockedDialog(_pinLockedUntilMs);
+      return false;
+    }
+    if (_pinLockedUntilMs > 0 ||
+        _pinFailedAttempts >= PrefsSettingsRepository.maxPinAttempts) {
+      _pinFailedAttempts = 0;
+      _pinLockedUntilMs = 0;
+      unawaited(
+        _settingsRepository.savePinLockState(
+          failedAttempts: 0,
+          lockedUntilMs: 0,
+        ),
+      );
+    }
+
     final ctrl = TextEditingController();
     bool obscure = true;
+    String? errorMsg;
+    bool hitLockout = false;
+
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -778,6 +894,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                 autofocus: true,
                 decoration: InputDecoration(
                   hintText: '4-digit PIN',
+                  errorText: errorMsg,
                   suffixIcon: IconButton(
                     icon: Icon(
                       obscure
@@ -796,7 +913,43 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == _pinCode),
+              onPressed: () async {
+                if (ctrl.text.trim() == _pinCode) {
+                  _pinFailedAttempts = 0;
+                  _pinLockedUntilMs = 0;
+                  await _settingsRepository.savePinLockState(
+                    failedAttempts: 0,
+                    lockedUntilMs: 0,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                  return;
+                }
+                _pinFailedAttempts++;
+                final left =
+                    PrefsSettingsRepository.maxPinAttempts - _pinFailedAttempts;
+                if (left <= 0) {
+                  _pinFailedAttempts = PrefsSettingsRepository.maxPinAttempts;
+                  _pinLockedUntilMs =
+                      DateTime.now().millisecondsSinceEpoch +
+                      (_pinLockDurationSeconds * 1000);
+                  hitLockout = true;
+                  await _settingsRepository.savePinLockState(
+                    failedAttempts: _pinFailedAttempts,
+                    lockedUntilMs: _pinLockedUntilMs,
+                  );
+                  if (ctx.mounted) Navigator.pop(ctx, false);
+                } else {
+                  await _settingsRepository.savePinLockState(
+                    failedAttempts: _pinFailedAttempts,
+                    lockedUntilMs: 0,
+                  );
+                  ctrl.clear();
+                  setLocal(
+                    () => errorMsg =
+                        'Incorrect PIN · $left attempt${left == 1 ? '' : 's'} left',
+                  );
+                }
+              },
               child: const Text('Confirm'),
             ),
           ],
@@ -805,10 +958,23 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     );
     if (!mounted) return false;
     if (ok == true) return true;
-    if (ok == false) {
-      _showSnack('Incorrect PIN');
+    if (hitLockout &&
+        _pinLockedUntilMs > DateTime.now().millisecondsSinceEpoch) {
+      await _showPinLockedDialog(_pinLockedUntilMs);
     }
     return false;
+  }
+
+  Future<void> _changePinLockDuration(int seconds) async {
+    final unlocked = await _ensureIdentityUnlocked(
+      reason: 'Enter PIN to change wrong-PIN lockout duration.',
+    );
+    if (!unlocked || !mounted) return;
+    await _settingsRepository.savePinLockDurationSeconds(seconds);
+    if (mounted) {
+      setState(() => _pinLockDurationSeconds = seconds);
+    }
+    _showSnack('Wrong PIN lockout set to ${_formatLockRemaining(seconds)}');
   }
 
   Future<void> _openSetOrChangePinDialog() async {
@@ -838,6 +1004,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         _pinCode = res.pin;
         _securityQuestion = res.question;
         _securityAnswer = res.answer;
+        _pinFailedAttempts = 0;
+        _pinLockedUntilMs = 0;
       });
     }
     _showSnack('Security PIN saved');
@@ -877,6 +1045,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       setState(() {
         _pinCode = null;
         _securityAnswer = '';
+        _pinFailedAttempts = 0;
+        _pinLockedUntilMs = 0;
       });
     }
     _showSnack('4-digit PIN removed');
@@ -946,6 +1116,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       if (mounted) {
         setState(() {
           _pinCode = np;
+          _pinFailedAttempts = 0;
+          _pinLockedUntilMs = 0;
         });
       }
       _showSnack('PIN reset successful');
@@ -1728,7 +1900,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         .toList();
     final counts = <String, int>{};
     for (final m in activeForSubTab) {
-      counts[m.category] = (counts[m.category] ?? 0) + 1;
+      for (final tagName in m.allTags.toSet()) {
+        counts[tagName] = (counts[tagName] ?? 0) + 1;
+      }
     }
     if (counts.isEmpty) return;
 
@@ -1794,7 +1968,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
     if (chosenCat != null) {
       final ids = activeForSubTab
-          .where((m) => m.category == chosenCat)
+          .where((m) => m.allTags.contains(chosenCat))
           .map((m) => m.messageId);
       await _archiveMessageIds(ids);
     }
@@ -1890,8 +2064,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   Future<void> _copyMessageGps(SosMessage item) async {
     if (item.lat == null || item.lng == null) return;
-    final coords =
-        '${item.lat!.toStringAsFixed(5)}, ${item.lng!.toStringAsFixed(5)}';
+    final coords = _displayFormats.formatCoords(item.lat!, item.lng!);
     await Clipboard.setData(ClipboardData(text: coords));
     _showSnack('GPS copied: $coords');
   }
@@ -1922,13 +2095,27 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     String text, {
     String? peerId,
     bool attachLocation = false,
+    List<String> categories = const ['Chat'],
   }) async {
     final clean = text.trim();
     if (clean.isEmpty) return;
 
+    final resolvedTags = <String>[];
+    final seenTagKeys = <String>{};
+    for (final raw in categories) {
+      final cleanTag = raw.trim();
+      if (cleanTag.isEmpty) continue;
+      if (seenTagKeys.add(cleanTag.toLowerCase())) {
+        resolvedTags.add(cleanTag);
+      }
+    }
+    if (resolvedTags.isEmpty) {
+      resolvedTags.add('Chat');
+    }
+    final primaryCategory = resolvedTags.first;
+
     double? lat;
     double? lng;
-    String finalText = clean;
     if (attachLocation) {
       final pos = await _locationService.fetchCurrentOrFallback(
         cachedFallback: _lastPosition,
@@ -1937,8 +2124,6 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         _lastPosition = pos;
         lat = pos.latitude;
         lng = pos.longitude;
-        finalText =
-            '$clean [GPS ${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}]';
       }
     }
 
@@ -1951,9 +2136,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           '${now.microsecondsSinceEpoch}_${_fallbackNodeId}_${_allMessages.length}',
       senderNode: _effectiveDisplayName(),
       senderRole: 'Owner',
-      category: 'Chat',
+      category: primaryCategory,
+      tags: resolvedTags,
       routeAsAlert: false,
-      text: finalText,
+      text: clean,
       includesLocation: lat != null && lng != null,
       lat: lat,
       lng: lng,
@@ -2039,7 +2225,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     return false;
   }
 
-  Future<void> _openAddOrEditTagDialog({MeshTagItem? existing}) async {
+  Future<String?> _openAddOrEditTagDialog({MeshTagItem? existing}) async {
     final isBuiltIn =
         existing != null && _builtInTags.any((b) => b.name == existing.name);
     final builtInBase = isBuiltIn
@@ -2056,7 +2242,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       final unlocked = await _ensureIdentityUnlocked(
         reason: 'Enter PIN to edit custom tag presets.',
       );
-      if (!unlocked || !mounted) return;
+      if (!unlocked || !mounted) return null;
     }
 
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
@@ -2066,33 +2252,54 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     bool isAlert = existing != null ? _isAlertTag(existing.name) : false;
     final presetChoices = builtInBase?.presetMessages ?? const <String>[];
 
-    final saved = await showModalBottomSheet<bool>(
+    final saved = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final c = OfflineSosTheme.colorsOf(ctx);
           final routeColor = isAlert ? c.accent : c.info;
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+          return Dialog(
+            backgroundColor: c.surface,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: c.border),
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.solidTint(routeColor, 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: c.solidBorder(routeColor, 0.4),
+                          ),
+                        ),
+                        child: Icon(
+                          existing?.icon ?? Icons.label_important_rounded,
+                          size: 18,
+                          color: routeColor,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           existing == null
                               ? 'New Custom Tag'
                               : 'Edit ${existing.name}',
                           style: TextStyle(
-                            fontSize: 18,
+                            fontSize: 17,
                             fontWeight: FontWeight.w800,
                             color: c.textPrimary,
                           ),
@@ -2352,7 +2559,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       ),
     );
 
-    if (saved != true) return;
+    if (saved != true) return null;
 
     if (isBuiltIn) {
       _tagAlertOverrides.remove(existing.name);
@@ -2369,13 +2576,17 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       );
       if (mounted) setState(() {});
       _showSnack('${existing.name} preset saved');
-      return;
+      return existing.name;
     }
 
     final cleanName = nameCtrl.text.trim();
     if (cleanName.isEmpty) {
       _showSnack('Tag name cannot be empty');
-      return;
+      return null;
+    }
+    if (_builtInTags.any((b) => b.name.toLowerCase() == cleanName.toLowerCase())) {
+      _showSnack('Built-in tag "$cleanName" already exists');
+      return null;
     }
 
     final newEntry = CustomTagEntry(
@@ -2388,7 +2599,14 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       final idx = _customTagEntries.indexOf(existingCustom);
       if (idx >= 0) _customTagEntries[idx] = newEntry;
     } else {
-      _customTagEntries.add(newEntry);
+      final dupIdx = _customTagEntries.indexWhere(
+        (e) => e.name.toLowerCase() == cleanName.toLowerCase(),
+      );
+      if (dupIdx >= 0) {
+        _customTagEntries[dupIdx] = newEntry;
+      } else {
+        _customTagEntries.add(newEntry);
+      }
     }
 
     _tagAlertOverrides[cleanName] = isAlert;
@@ -2396,6 +2614,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
     if (mounted) setState(() {});
     _showSnack('$cleanName saved (${isAlert ? 'Alert' : 'Chat'})');
+    return cleanName;
   }
 
   Future<void> _resetTagPresets() async {
@@ -2459,22 +2678,113 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     );
   }
 
+  /// Guards permission_handler calls on non-mobile platforms (e.g. widget tests).
+  Future<bool> _safeIsGranted(Permission perm) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
+    try {
+      return await perm.isGranted;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<MeshPermissionItem>> _inspectAllPermissions() async {
+    final checks = await Future.wait<bool>([
+      _safeIsGranted(Permission.locationWhenInUse),
+      _safeIsGranted(Permission.bluetoothScan),
+      _safeIsGranted(Permission.bluetoothConnect),
+      _safeIsGranted(Permission.bluetoothAdvertise),
+      _safeIsGranted(Permission.nearbyWifiDevices),
+      _safeIsGranted(Permission.notification),
+    ]);
+    final loc = checks[0];
+    final btAll = checks[1] && checks[2] && checks[3];
+    final nearbyWifi = checks[4];
+    final notif = checks[5];
+
+    return [
+      MeshPermissionItem(
+        id: 'location',
+        title: 'Location',
+        description: 'Share GPS coordinates & find nearby phones',
+        granted: loc,
+        icon: Icons.location_on_rounded,
+      ),
+      MeshPermissionItem(
+        id: 'bluetooth',
+        title: 'Bluetooth',
+        description: 'Scan & connect to nearby devices offline',
+        granted: btAll,
+        icon: Icons.bluetooth_connected_rounded,
+      ),
+      MeshPermissionItem(
+        id: 'nearby_wifi',
+        title: 'Nearby Wi-Fi',
+        description: 'Fast direct device transfers offline',
+        granted: nearbyWifi,
+        icon: Icons.wifi_rounded,
+      ),
+      MeshPermissionItem(
+        id: 'notification',
+        title: 'Notifications',
+        description: 'Receive emergency alert & message notifications',
+        granted: notif,
+        icon: Icons.notifications_active_rounded,
+      ),
+    ];
+  }
+
+  Future<void> _requestSinglePermission(String id) async {
+    try {
+      switch (id) {
+        case 'location':
+          await Permission.locationWhenInUse.request();
+          break;
+        case 'bluetooth':
+          await [
+            Permission.bluetoothScan,
+            Permission.bluetoothConnect,
+            Permission.bluetoothAdvertise,
+          ].request();
+          break;
+        case 'nearby_wifi':
+          await Permission.nearbyWifiDevices.request();
+          break;
+        case 'notification':
+          await Permission.notification.request();
+          break;
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() {});
+      await _requestPermissionsAndStartMesh();
+    }
+  }
+
+  /// Requests battery exemption if needed and opens Android settings for Unrestricted mode.
   Future<void> _requestBatteryOptimization() async {
     try {
       if (Platform.isAndroid) {
-        final status = await Permission.ignoreBatteryOptimizations.request();
-        _log('Battery optimization exemption: $status');
-        _showSnack(
-          status.isGranted
-              ? 'Unrestricted background battery enabled'
-              : 'Open system battery settings to allow background mesh',
-        );
-        return;
+        final permStatus = await Permission.ignoreBatteryOptimizations.status;
+        if (!permStatus.isGranted) {
+          await Permission.ignoreBatteryOptimizations.request();
+        }
+        final opened =
+            await _platformChannel.invokeMethod<bool>(
+              'openBatteryOptimizationSettings',
+            ) ??
+            false;
+        if (opened) {
+          _showSnack(
+            'Select Offline SOS -> Allow Unrestricted background activity',
+          );
+          return;
+        }
       }
     } catch (e) {
-      _log('Battery optimization error: $e');
+      _log('Battery optimization settings error: $e');
     }
-    _showSnack('Background service runs via system power settings');
+    await _openPermissionsSettings();
   }
 
   Future<void> _openPermissionsSettings() async {
@@ -2505,6 +2815,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     return MessageEntryCard(
       item: item,
       tag: _tagFor(item.category),
+      tagFor: _tagFor,
       scale: scale,
       isDark: isDark,
       isOutgoing: item.senderNode == localName,
@@ -2517,6 +2828,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           : _selectedMessageIds.isNotEmpty,
       repeatCount: repeatCount,
       autoDeleteDays: _autoDeleteDays,
+      displayFormats: _displayFormats,
       onMarkRead: () {
         if (_unreadMessageIds.remove(item.messageId) && mounted) {
           setState(() {});
@@ -2612,12 +2924,20 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           selectedTargetPeerId: _selectedTargetPeerId,
           onSelectDirectPeer: (peerId) =>
               setState(() => _selectedTargetPeerId = peerId),
-          onSendDirectChat: (txt, {peerId, attachLocation = false}) =>
-              _sendQuickChat(
+          onSendDirectChat:
+              (
+                txt, {
+                peerId,
+                attachLocation = false,
+                categories = const ['Chat'],
+              }) => _sendQuickChat(
                 txt,
                 peerId: peerId,
                 attachLocation: attachLocation,
+                categories: categories,
               ),
+          availableTags: _allAvailableTags(),
+          onAddCustomTag: () => _openAddOrEditTagDialog(),
           onRescanMesh: _restartMeshSession,
           tagFor: _tagFor,
           buildEntryCard: _buildEntryCard,
@@ -2716,8 +3036,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             await prefs.setInt(_prefAvatarIndex, idx);
           },
           onSetOrChangePin: _openSetOrChangePinDialog,
+          pinLockDurationSeconds: _pinLockDurationSeconds,
+          onChangePinLockDuration: _changePinLockDuration,
           onVerifyPin: () => _ensureIdentityUnlocked(
-            reason: 'Enter PIN to view medical & guardian details.',
+            reason: 'Enter PIN to view clinical & medical details.',
           ),
           onRemovePin: _removePin,
           onForgotPin: _openForgotPinDialog,
@@ -2736,6 +3058,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           notifMode: _notifMode,
           backgroundModeEnabled: _backgroundModeEnabled,
           textScale: _textScale,
+          displayFormats: _displayFormats,
           allTags: _allAvailableTags(),
           builtInTagNames: _builtInTags.map((b) => b.name).toList(),
           isAlertTag: _isAlertTag,
@@ -2751,6 +3074,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           onOpenDiagnostics: _openDiagnosticsScreen,
           onRestartMesh: _restartMeshSession,
           onOpenPermissions: _openPermissionsSettings,
+          onLoadPermissions: _inspectAllPermissions,
+          onRequestPermission: _requestSinglePermission,
+          onOpenAppSettings: _openPermissionsSettings,
           onRequestBatteryOptimization: _requestBatteryOptimization,
           onChangeNotifMode: (mode) async {
             if (mode == 'off') {
@@ -2780,10 +3106,26 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             }
           },
           onChangeTextScale: (val) async {
-            final rounded = double.parse(val.toStringAsFixed(2));
+            final rounded = double.parse(val.clamp(0.50, 2.00).toStringAsFixed(2));
             setState(() => _textScale = rounded);
             final prefs = await SharedPreferences.getInstance();
             await prefs.setDouble(_prefTextScale, rounded);
+          },
+          onChangeDisplayFormats: (formats) async {
+            setState(() => _displayFormats = formats);
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(
+              MeshDisplayFormats.prefDateKey,
+              formats.dateFormat.name,
+            );
+            await prefs.setString(
+              MeshDisplayFormats.prefTimeKey,
+              formats.timeFormat.name,
+            );
+            await prefs.setString(
+              MeshDisplayFormats.prefLocationKey,
+              formats.locationFormat.name,
+            );
           },
           onSetTagAlertOverride: (tagName, value) async {
             if (_isBuiltInTagName(tagName)) return;

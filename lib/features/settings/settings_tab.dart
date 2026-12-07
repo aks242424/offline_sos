@@ -1,11 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/tag_models.dart';
-import '../../core/network/nearby_mesh_service.dart';
 import '../../core/ui/mesh_theme.dart';
+import '../../core/utils/display_formatters.dart';
 
-/// Clean Preferences-style Settings list with inline search, crisp icons,
-/// hairline dividers, and bottom sheets for detailed controls.
+class MeshPermissionItem {
+  final String id;
+  final String title;
+  final String description;
+  final bool granted;
+  final IconData icon;
+
+  const MeshPermissionItem({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.granted,
+    required this.icon,
+  });
+}
+
+/// Solid Material grouped Preferences screen with inline search, Text Size &
+/// Date/Time/Location button-list pickers, and Permissions/Storage dialogs.
 class SettingsTabView extends StatefulWidget {
   final double scale;
   final double bottomInset;
@@ -14,6 +30,7 @@ class SettingsTabView extends StatefulWidget {
   final String notifMode;
   final bool backgroundModeEnabled;
   final double textScale;
+  final MeshDisplayFormats displayFormats;
   final List<MeshTagItem> allTags;
   final List<String> builtInTagNames;
   final bool Function(String tagName) isAlertTag;
@@ -29,10 +46,14 @@ class SettingsTabView extends StatefulWidget {
   final VoidCallback? onOpenDiagnostics;
   final Future<void> Function()? onRestartMesh;
   final Future<void> Function()? onOpenPermissions;
+  final Future<List<MeshPermissionItem>> Function()? onLoadPermissions;
+  final Future<void> Function(String permissionId)? onRequestPermission;
+  final VoidCallback? onOpenAppSettings;
   final Future<void> Function()? onRequestBatteryOptimization;
   final ValueChanged<String> onChangeNotifMode;
   final ValueChanged<bool> onToggleBackgroundMode;
   final ValueChanged<double> onChangeTextScale;
+  final ValueChanged<MeshDisplayFormats>? onChangeDisplayFormats;
   final Future<void> Function(String tagName, bool value) onSetTagAlertOverride;
   final ValueChanged<MeshTagItem> onEditTag;
   final ValueChanged<MeshTagItem> onDeleteCustomTag;
@@ -48,6 +69,7 @@ class SettingsTabView extends StatefulWidget {
     required this.notifMode,
     required this.backgroundModeEnabled,
     required this.textScale,
+    this.displayFormats = MeshDisplayFormats.defaults,
     required this.allTags,
     required this.builtInTagNames,
     required this.isAlertTag,
@@ -63,10 +85,14 @@ class SettingsTabView extends StatefulWidget {
     this.onOpenDiagnostics,
     this.onRestartMesh,
     this.onOpenPermissions,
+    this.onLoadPermissions,
+    this.onRequestPermission,
+    this.onOpenAppSettings,
     this.onRequestBatteryOptimization,
     required this.onChangeNotifMode,
     required this.onToggleBackgroundMode,
     required this.onChangeTextScale,
+    this.onChangeDisplayFormats,
     required this.onSetTagAlertOverride,
     required this.onEditTag,
     required this.onDeleteCustomTag,
@@ -102,13 +128,18 @@ class _SettingsTabViewState extends State<SettingsTabView> {
     }
   }
 
-  Future<void> _openNotificationsSheet(BuildContext context) async {
+  String _formatSummaryLabel() {
+    final sampleDate = DateTime(2026, 12, 7, 13, 30);
+    return '${widget.displayFormats.formatDate(sampleDate)} · ${widget.displayFormats.formatTime(sampleDate)}';
+  }
+
+  Future<void> _openNotificationsDialog(BuildContext context) async {
     final options = [
       (
         id: 'both',
         title: 'Alerts + Messages',
         desc: 'Notify on every incoming alert and chat',
-        icon: Icons.notifications_active_outlined,
+        icon: Icons.notifications_active_rounded,
       ),
       (
         id: 'alerts',
@@ -120,427 +151,446 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         id: 'messages',
         title: 'Only Messages',
         desc: 'Notify on chat packets only',
-        icon: Icons.forum_outlined,
+        icon: Icons.forum_rounded,
       ),
       (
         id: 'off',
         title: 'Muted (PIN)',
         desc: 'Silent background logging only',
-        icon: Icons.notifications_off_outlined,
+        icon: Icons.notifications_off_rounded,
       ),
     ];
 
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
       builder: (ctx) {
-        final colors = OfflineSosTheme.colorsOf(ctx);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+        final c = OfflineSosTheme.colorsOf(ctx);
+        return _SolidBoxDialog(
+          icon: Icons.notifications_rounded,
+          iconColor: c.accent,
+          title: 'Notifications',
+          subtitle: 'Choose when alerts ring or buzz',
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Notifications',
-                style: TextStyle(
-                  fontSize: 17 * widget.scale,
-                  fontWeight: FontWeight.w800,
-                  color: colors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 10),
-              ...options.map((o) {
-                final sel = widget.notifMode == o.id;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
+            children: options.map((o) {
+              final sel = widget.notifMode == o.id;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: sel ? c.solidTint(c.accent, 0.14) : c.surfaceSecondary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(
+                      color: sel ? c.accent : c.borderSubtle,
+                      width: sel ? 1.5 : 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
                   child: ListTile(
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(
-                        color: sel ? colors.accent : colors.borderSubtle,
-                      ),
-                    ),
-                    tileColor: colors.surfaceSecondary,
-                    leading: Icon(
-                      o.icon,
-                      size: 20,
-                      color: sel ? colors.accent : colors.textSecondary,
-                    ),
-                    title: Text(
-                      o.title,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                    subtitle: Text(
-                      o.desc,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: colors.textSecondary,
-                      ),
-                    ),
-                    trailing: sel
-                        ? Icon(Icons.check_circle_rounded, color: colors.accent)
-                        : null,
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onChangeNotifMode(o.id);
                     },
+                    leading: _ColoredIconTile(
+                      icon: o.icon,
+                      color: sel ? c.accent : c.textSecondary,
+                    ),
+                    title: Text(
+                      o.title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13.5,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    subtitle: Text(
+                      o.desc,
+                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                    ),
+                    trailing: sel
+                        ? Icon(Icons.check_circle_rounded, color: c.accent)
+                        : null,
                   ),
-                );
-              }),
-            ],
+                ),
+              );
+            }).toList(),
           ),
         );
       },
     );
   }
 
-  Future<void> _openTextScaleSheet(BuildContext context) async {
-    double current = widget.textScale;
-    await showModalBottomSheet<void>(
+  String _dateFormatLabel(MeshDateFormat fmt) {
+    switch (fmt) {
+      case MeshDateFormat.ddMmmYy:
+        return '07 Dec 26';
+      case MeshDateFormat.ddMmmYyyy:
+        return '07 Dec 2026';
+      case MeshDateFormat.ddMmYySlash:
+        return '07/12/26';
+      case MeshDateFormat.isoYyyyMmDd:
+        return '2026-12-07';
+    }
+  }
+
+  String _timeFormatLabel(MeshTimeFormat fmt) {
+    switch (fmt) {
+      case MeshTimeFormat.h12AmPm:
+        return '1:30 PM (12h)';
+      case MeshTimeFormat.h24:
+        return '13:30 (24h)';
+    }
+  }
+
+  String _locationFormatTitle(MeshLocationFormat fmt) {
+    switch (fmt) {
+      case MeshLocationFormat.decimal4:
+        return 'Compact Decimal';
+      case MeshLocationFormat.decimal5:
+        return 'High Precision';
+      case MeshLocationFormat.compass:
+        return 'Compass Bearing';
+      case MeshLocationFormat.dms:
+        return 'DMS Coordinates';
+    }
+  }
+
+  Future<T?> _showFormatOptionListDialog<T>(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String title,
+    required T currentValue,
+    required List<({T value, String title, String sample})> options,
+  }) {
+    return showDialog<T>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
+      builder: (ctx) {
+        final c = OfflineSosTheme.colorsOf(ctx);
+        return _SolidBoxDialog(
+          icon: icon,
+          iconColor: color,
+          title: title,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: options.map((opt) {
+              final sel = opt.value == currentValue;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Material(
+                  color: sel ? c.solidTint(color, 0.14) : c.surfaceSecondary,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(13),
+                    side: BorderSide(
+                      color: sel ? color : c.borderSubtle,
+                      width: sel ? 1.4 : 1,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ListTile(
+                    dense: true,
+                    onTap: () => Navigator.pop(ctx, opt.value),
+                    title: Text(
+                      opt.title,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    subtitle: opt.sample.isNotEmpty
+                        ? Text(
+                            opt.sample,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          )
+                        : null,
+                    trailing: sel
+                        ? Icon(Icons.check_circle_rounded, color: color)
+                        : Icon(
+                            Icons.radio_button_unchecked_rounded,
+                            size: 18,
+                            color: c.textMuted,
+                          ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openDisplayFormatsDialog(BuildContext context) async {
+    var draft = widget.displayFormats;
+    final previewTime = DateTime(2026, 12, 7, 13, 30);
+    const previewLat = 26.74123;
+    const previewLng = 83.37981;
+
+    await showDialog<void>(
+      context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          final colors = OfflineSosTheme.colorsOf(ctx);
-          return SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
+        builder: (ctx, setDialog) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          final previewDate = draft.formatDateTime(previewTime);
+          final previewLoc = draft.formatCoords(previewLat, previewLng);
+
+          return _SolidBoxDialog(
+            icon: Icons.calendar_month_rounded,
+            iconColor: c.info,
+            title: 'Date, Time & Location',
+            subtitle: 'Tap each option to select its display format',
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Text Size · ${(current * 100).round()}%',
-                  style: TextStyle(
-                    fontSize: 17 * current,
-                    fontWeight: FontWeight.w800,
-                    color: colors.textPrimary,
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSecondary,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: c.solidBorder(c.info, 0.45)),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Message font scale preview',
-                  style: TextStyle(
-                    fontSize: 13 * current,
-                    color: colors.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Slider(
-                  value: current,
-                  min: 0.90,
-                  max: 1.20,
-                  divisions: 6,
-                  onChanged: (v) {
-                    setSheet(() => current = v);
-                    widget.onChangeTextScale(v);
-                  },
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _openMeshConfigSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) {
-        final c = OfflineSosTheme.colorsOf(ctx);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Mesh Network',
-                style: TextStyle(
-                  fontSize: 17 * widget.scale,
-                  fontWeight: FontWeight.w800,
-                  color: c.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _InfoSheetRow(
-                label: 'Service ID',
-                value: NearbyMeshService.defaultServiceId,
-              ),
-              const _InfoSheetRow(label: 'Strategy', value: 'P2P_CLUSTER'),
-              const _InfoSheetRow(label: 'Hop Limit', value: '3–7 hops'),
-              _InfoSheetRow(label: 'Node', value: widget.effectiveDisplayName),
-              _InfoSheetRow(
-                label: 'Peers',
-                value:
-                    '${widget.connectedPeers.length} linked · ${(widget.discoveredCount - widget.connectedPeers.length).clamp(0, 99)} scanning',
-              ),
-              if (widget.onRestartMesh != null) ...[
-                const SizedBox(height: 14),
-                ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    widget.onRestartMesh!();
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: c.accent,
-                    foregroundColor: Colors.white,
-                  ),
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Rescan Mesh'),
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _openTagManagerSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
-          final colors = OfflineSosTheme.colorsOf(ctx);
-          return DraggableScrollableSheet(
-            initialChildSize: 0.78,
-            minChildSize: 0.45,
-            maxChildSize: 0.92,
-            expand: false,
-            builder: (ctx, scrollCtrl) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Tags & Preset Messages',
+                        'LIVE MESSAGE PREVIEW',
                         style: TextStyle(
-                          fontSize: 17 * widget.scale,
+                          fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: colors.textPrimary,
+                          letterSpacing: 0.6,
+                          color: c.info,
                         ),
                       ),
-                      const SizedBox(height: 3),
-                      Text(
-                        'Important tags route to Alerts; custom tags default to Chat (PIN needed to switch). Tap a tag to choose preset messages.',
-                        style: TextStyle(
-                          fontSize: 11.5 * widget.scale,
-                          color: colors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(
-                  child: ListView(
-                    controller: scrollCtrl,
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                    children: [
-                      ...widget.allTags.map((tag) {
-                        final isBuiltIn = widget.builtInTagNames.contains(
-                          tag.name,
-                        );
-                        final tagColor = colors.readableTagColor(tag.color);
-                        final routedAsAlert = widget.isAlertTag(tag.name);
-                        final badgeColor = routedAsAlert
-                            ? colors.accent
-                            : colors.info;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Material(
-                            color: colors.surfaceSecondary,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              side: BorderSide(color: colors.borderSubtle),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.done_all_rounded,
+                            size: 13.5,
+                            color: c.success,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Received',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: c.success,
                             ),
-                            clipBehavior: Clip.antiAlias,
-                            child: ListTile(
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              widget.onEditTag(tag);
-                            },
-                            leading: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: colors.solidTint(tagColor, 0.16),
-                                borderRadius: BorderRadius.circular(10),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.solidTint(c.success, 0.16),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: c.solidBorder(c.success, 0.4),
                               ),
-                              child: Icon(tag.icon, size: 19, color: tagColor),
                             ),
-                            title: Text(
-                              tag.name,
+                            child: Text(
+                              'Safe',
                               style: TextStyle(
+                                fontSize: 10,
                                 fontWeight: FontWeight.w800,
-                                color: colors.textPrimary,
+                                color: c.success,
                               ),
-                            ),
-                            subtitle: Text(
-                              tag.defaultValue?.isNotEmpty == true
-                                  ? tag.defaultValue!
-                                  : tag.subtitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: colors.textSecondary,
-                              ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (isBuiltIn)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colors.solidTint(badgeColor, 0.15),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: colors.solidBorder(
-                                          badgeColor,
-                                          0.4,
-                                        ),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          routedAsAlert
-                                              ? Icons.warning_amber_rounded
-                                              : Icons.forum_rounded,
-                                          size: 13,
-                                          color: badgeColor,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          routedAsAlert ? 'Alert' : 'Chat',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w800,
-                                            color: badgeColor,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  )
-                                else ...[
-                                  InkWell(
-                                    borderRadius: BorderRadius.circular(10),
-                                    onTap: () async {
-                                      await widget.onSetTagAlertOverride(
-                                        tag.name,
-                                        !routedAsAlert,
-                                      );
-                                      if (ctx.mounted) setSheet(() {});
-                                    },
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: colors.solidTint(
-                                          badgeColor,
-                                          0.16,
-                                        ),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(
-                                          color: colors.solidBorder(
-                                            badgeColor,
-                                            0.5,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.lock_outline_rounded,
-                                            size: 12,
-                                            color: badgeColor,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            routedAsAlert ? 'Alert' : 'Chat',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w800,
-                                              color: badgeColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    icon: Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 18,
-                                      color: colors.danger,
-                                    ),
-                                    onPressed: () {
-                                      Navigator.pop(ctx);
-                                      widget.onDeleteCustomTag(tag);
-                                    },
-                                  ),
-                                ],
-                              ],
                             ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              previewDate,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              child: Text(
+                                '•',
+                                style: TextStyle(color: c.textMuted),
+                              ),
+                            ),
+                            Icon(
+                              Icons.location_on_rounded,
+                              size: 13,
+                              color: c.info,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              previewLoc,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.info,
+                              ),
+                            ),
+                          ],
                         ),
-                        );
-                      }),
+                      ),
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 6, 18, 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            widget.onAddCustomTag();
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: colors.accent,
-                            foregroundColor: Colors.white,
-                          ),
-                          icon: const Icon(Icons.add_rounded, size: 18),
-                          label: const Text('Add Tag'),
-                        ),
-                      ),
-                      if (widget.onResetTagPresets != null) ...[
-                        const SizedBox(width: 8),
-                        OutlinedButton(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            widget.onResetTagPresets!();
-                          },
-                          child: const Text('Reset'),
-                        ),
-                      ],
-                    ],
+                const SizedBox(height: 12),
+                _FormatSelectorButtonTile(
+                  icon: Icons.today_rounded,
+                  color: c.info,
+                  label: 'Date Format',
+                  valueLabel: _dateFormatLabel(draft.dateFormat),
+                  onTap: () async {
+                    final picked =
+                        await _showFormatOptionListDialog<MeshDateFormat>(
+                          ctx,
+                          icon: Icons.today_rounded,
+                          color: c.info,
+                          title: 'Select Date Format',
+                          currentValue: draft.dateFormat,
+                          options: const [
+                            (
+                              value: MeshDateFormat.ddMmmYy,
+                              title: '07 Dec 26',
+                              sample: 'Day Month Year (short)',
+                            ),
+                            (
+                              value: MeshDateFormat.ddMmmYyyy,
+                              title: '07 Dec 2026',
+                              sample: 'Day Month Full Year',
+                            ),
+                            (
+                              value: MeshDateFormat.ddMmYySlash,
+                              title: '07/12/26',
+                              sample: 'Numeric DD/MM/YY',
+                            ),
+                            (
+                              value: MeshDateFormat.isoYyyyMmDd,
+                              title: '2026-12-07',
+                              sample: 'ISO YYYY-MM-DD',
+                            ),
+                          ],
+                        );
+                    if (picked != null && ctx.mounted) {
+                      draft = draft.copyWith(dateFormat: picked);
+                      widget.onChangeDisplayFormats?.call(draft);
+                      setDialog(() {});
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                _FormatSelectorButtonTile(
+                  icon: Icons.schedule_rounded,
+                  color: const Color(0xFF8B5CF6),
+                  label: 'Time Format',
+                  valueLabel: _timeFormatLabel(draft.timeFormat),
+                  onTap: () async {
+                    final picked =
+                        await _showFormatOptionListDialog<MeshTimeFormat>(
+                          ctx,
+                          icon: Icons.schedule_rounded,
+                          color: const Color(0xFF8B5CF6),
+                          title: 'Select Time Format',
+                          currentValue: draft.timeFormat,
+                          options: const [
+                            (
+                              value: MeshTimeFormat.h12AmPm,
+                              title: '1:30 PM (12h)',
+                              sample: '12-hour clock with AM / PM',
+                            ),
+                            (
+                              value: MeshTimeFormat.h24,
+                              title: '13:30 (24h)',
+                              sample: '24-hour military format',
+                            ),
+                          ],
+                        );
+                    if (picked != null && ctx.mounted) {
+                      draft = draft.copyWith(timeFormat: picked);
+                      widget.onChangeDisplayFormats?.call(draft);
+                      setDialog(() {});
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                _FormatSelectorButtonTile(
+                  icon: Icons.location_on_rounded,
+                  color: c.success,
+                  label: 'Location Format',
+                  valueLabel:
+                      '${_locationFormatTitle(draft.locationFormat)} ($previewLoc)',
+                  onTap: () async {
+                    final picked =
+                        await _showFormatOptionListDialog<MeshLocationFormat>(
+                          ctx,
+                          icon: Icons.location_on_rounded,
+                          color: c.success,
+                          title: 'Select Location Format',
+                          currentValue: draft.locationFormat,
+                          options: const [
+                            (
+                              value: MeshLocationFormat.decimal4,
+                              title: 'Compact Decimal',
+                              sample: '26.7412, 83.3798',
+                            ),
+                            (
+                              value: MeshLocationFormat.decimal5,
+                              title: 'High Precision',
+                              sample: '26.74123, 83.37981',
+                            ),
+                            (
+                              value: MeshLocationFormat.compass,
+                              title: 'Compass Bearing',
+                              sample: '26.7412° N, 83.3798° E',
+                            ),
+                            (
+                              value: MeshLocationFormat.dms,
+                              title: 'DMS Coordinates',
+                              sample: "26°44'28\"N, 83°22'47\"E",
+                            ),
+                          ],
+                        );
+                    if (picked != null && ctx.mounted) {
+                      draft = draft.copyWith(locationFormat: picked);
+                      widget.onChangeDisplayFormats?.call(draft);
+                      setDialog(() {});
+                    }
+                  },
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'Sender and receiver display every message using their own saved formats automatically.',
+                  style: TextStyle(fontSize: 11, color: c.textMuted),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(ctx),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.infoButton,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
                   ),
+                  icon: const Icon(Icons.done_rounded, size: 18),
+                  label: const Text('Done'),
                 ),
               ],
             ),
@@ -550,52 +600,465 @@ class _SettingsTabViewState extends State<SettingsTabView> {
     );
   }
 
-  Future<void> _openStorageAndLogSheet(BuildContext context) async {
+  Future<void> _openPermissionsDialog(BuildContext context) async {
+    if (widget.onLoadPermissions == null) {
+      await widget.onOpenPermissions?.call();
+      return;
+    }
+
+    Future<List<MeshPermissionItem>> loadFuture = widget.onLoadPermissions!();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) => FutureBuilder<List<MeshPermissionItem>>(
+          future: loadFuture,
+          builder: (ctx, snapshot) {
+            final c = OfflineSosTheme.colorsOf(ctx);
+            final loading =
+                snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData;
+            final items = snapshot.data ?? const <MeshPermissionItem>[];
+            final allowed = items.where((i) => i.granted).toList();
+            final denied = items.where((i) => !i.granted).toList();
+
+            return _SolidBoxDialog(
+              icon: Icons.admin_panel_settings_rounded,
+              iconColor: const Color(0xFF8B5CF6),
+              title: 'App Permissions',
+              subtitle: loading
+                  ? 'Checking permission status…'
+                  : '${allowed.length} Allowed · ${denied.length} Not Allowed',
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (loading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (denied.isNotEmpty) ...[
+                                Text(
+                                  'NOT ALLOWED (${denied.length})',
+                                  style: TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.6,
+                                    color: c.warning,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                for (final perm in denied)
+                                  _PermissionStatusTile(
+                                    item: perm,
+                                    onAllow: widget.onRequestPermission == null
+                                        ? null
+                                        : () async {
+                                            await widget.onRequestPermission!(
+                                              perm.id,
+                                            );
+                                            loadFuture =
+                                                widget.onLoadPermissions!();
+                                            if (ctx.mounted) setDialog(() {});
+                                          },
+                                  ),
+                                const SizedBox(height: 10),
+                              ],
+                              Text(
+                                'ALLOWED (${allowed.length})',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.6,
+                                  color: c.success,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              if (allowed.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    'No permissions granted yet.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.textMuted,
+                                    ),
+                                  ),
+                                )
+                              else
+                                for (final perm in allowed)
+                                  _PermissionStatusTile(item: perm),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              loadFuture = widget.onLoadPermissions!();
+                              if (ctx.mounted) setDialog(() {});
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 17),
+                            label: const Text('Refresh'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              (widget.onOpenAppSettings ??
+                                      widget.onOpenPermissions)
+                                  ?.call();
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.infoButton,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.settings_outlined, size: 17),
+                            label: const Text('App Info'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTextSizeDialog(BuildContext context) async {
+    final activePct = (widget.textScale * 100).round();
+    final picked = await _showFormatOptionListDialog<int>(
+      context,
+      icon: Icons.text_fields_rounded,
+      color: OfflineSosTheme.colorsOf(context).info,
+      title: 'Select Text Size',
+      currentValue: activePct,
+      options: const [
+        (value: 50, title: '50%', sample: 'Compact small text'),
+        (value: 75, title: '75%', sample: 'Smaller text'),
+        (value: 100, title: '100%', sample: 'Default standard size'),
+        (value: 125, title: '125%', sample: 'Medium larger text'),
+        (value: 150, title: '150%', sample: 'Large readable text'),
+        (value: 175, title: '175%', sample: 'Extra large text'),
+        (value: 200, title: '200%', sample: 'Maximum text size'),
+      ],
+    );
+    if (picked != null) {
+      widget.onChangeTextScale(picked / 100.0);
+    }
+  }
+
+  Future<void> _openTagManagerDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          return Dialog(
+            backgroundColor: c.surface,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: c.border),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.80,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        _ColoredIconTile(
+                          icon: Icons.local_offer_rounded,
+                          color: c.accent,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Tags & Preset Messages',
+                                style: TextStyle(
+                                  fontSize: 16.5 * widget.scale,
+                                  fontWeight: FontWeight.w800,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                'Important tags alert automatically; custom tags require PIN to switch.',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: c.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: Icon(Icons.close_rounded, color: c.textMuted),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: widget.allTags.map((tag) {
+                          final isBuiltIn = widget.builtInTagNames.contains(
+                            tag.name,
+                          );
+                          final tagColor = c.readableTagColor(tag.color);
+                          final routedAsAlert = widget.isAlertTag(tag.name);
+                          final badgeColor = routedAsAlert ? c.accent : c.info;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Material(
+                              color: c.surfaceSecondary,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(color: c.borderSubtle),
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: ListTile(
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  widget.onEditTag(tag);
+                                },
+                                leading: _ColoredIconTile(
+                                  icon: tag.icon,
+                                  color: tagColor,
+                                ),
+                                title: Text(
+                                  tag.name,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  tag.defaultValue?.isNotEmpty == true
+                                      ? tag.defaultValue!
+                                      : tag.subtitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isBuiltIn)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 9,
+                                          vertical: 5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: c.solidTint(badgeColor, 0.15),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(
+                                            color: c.solidBorder(
+                                              badgeColor,
+                                              0.4,
+                                            ),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              routedAsAlert
+                                                  ? Icons.warning_amber_rounded
+                                                  : Icons.forum_rounded,
+                                              size: 13,
+                                              color: badgeColor,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              routedAsAlert ? 'Alert' : 'Chat',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w800,
+                                                color: badgeColor,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )
+                                    else ...[
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(10),
+                                        onTap: () async {
+                                          await widget.onSetTagAlertOverride(
+                                            tag.name,
+                                            !routedAsAlert,
+                                          );
+                                          if (ctx.mounted) setDialog(() {});
+                                        },
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: c.solidTint(
+                                              badgeColor,
+                                              0.16,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                            border: Border.all(
+                                              color: c.solidBorder(
+                                                badgeColor,
+                                                0.5,
+                                              ),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.lock_outline_rounded,
+                                                size: 12,
+                                                color: badgeColor,
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Text(
+                                                routedAsAlert
+                                                    ? 'Alert'
+                                                    : 'Chat',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: badgeColor,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 18,
+                                          color: c.danger,
+                                        ),
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          widget.onDeleteCustomTag(tag);
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              widget.onAddCustomTag();
+                            },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.accent,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            label: const Text('Add Tag'),
+                          ),
+                        ),
+                        if (widget.onResetTagPresets != null) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              widget.onResetTagPresets!();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: const Text('Reset'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openStorageAndLogDialog(BuildContext context) async {
     final kbRaw = widget.storageBytes / 1024;
     final kbUsed = kbRaw.toStringAsFixed(1);
     final ratio = (kbRaw / 512.0).clamp(0.0, 1.0);
     bool showActivityLog = false;
-    await showModalBottomSheet<void>(
+
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) {
+        builder: (ctx, setDialog) {
           final c = OfflineSosTheme.colorsOf(ctx);
-          return DraggableScrollableSheet(
-            initialChildSize: 0.56,
-            minChildSize: 0.36,
-            maxChildSize: 0.9,
-            expand: false,
-            builder: (ctx, scrollCtrl) => ListView(
-              controller: scrollCtrl,
-              padding: const EdgeInsets.fromLTRB(18, 6, 18, 22),
+          return _SolidBoxDialog(
+            icon: Icons.storage_rounded,
+            iconColor: c.info,
+            title: 'Storage & Activity',
+            subtitle: '$kbUsed / 512 KB local mesh quota',
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Icon(Icons.storage_outlined, size: 20, color: c.info),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Storage & Activity',
-                        style: TextStyle(
-                          fontSize: 18 * widget.scale,
-                          fontWeight: FontWeight.w800,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '$kbUsed / 512 KB',
-                      style: TextStyle(
-                        fontSize: 11.5 * widget.scale,
-                        fontWeight: FontWeight.w700,
-                        color: c.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: LinearProgressIndicator(
@@ -638,7 +1101,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Container(
                   decoration: BoxDecoration(
                     color: c.surfaceSecondary,
@@ -651,7 +1114,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                       InkWell(
                         borderRadius: BorderRadius.circular(14),
                         onTap: () =>
-                            setSheet(() => showActivityLog = !showActivityLog),
+                            setDialog(() => showActivityLog = !showActivityLog),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 14,
@@ -706,54 +1169,51 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                             ),
                           )
                         else
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-                            child: Column(
-                              children: [
-                                for (
-                                  int i = 0;
-                                  i < widget.diagnosticEvents.length;
-                                  i++
-                                ) ...[
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 7,
-                                    ),
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 5,
-                                          ),
-                                          child: Container(
-                                            width: 6,
-                                            height: 6,
-                                            decoration: BoxDecoration(
-                                              color: c.info,
-                                              shape: BoxShape.circle,
-                                            ),
-                                          ),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 180),
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              padding: const EdgeInsets.fromLTRB(
+                                14,
+                                6,
+                                14,
+                                10,
+                              ),
+                              itemCount: widget.diagnosticEvents.length,
+                              separatorBuilder: (_, _) =>
+                                  Divider(height: 1, color: c.borderSubtle),
+                              itemBuilder: (_, i) => Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 5),
+                                      child: Container(
+                                        width: 6,
+                                        height: 6,
+                                        decoration: BoxDecoration(
+                                          color: c.info,
+                                          shape: BoxShape.circle,
                                         ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: Text(
-                                            widget.diagnosticEvents[i],
-                                            style: TextStyle(
-                                              fontSize: 12 * widget.scale,
-                                              height: 1.35,
-                                              color: c.textPrimary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
-                                  if (i < widget.diagnosticEvents.length - 1)
-                                    Divider(height: 1, color: c.borderSubtle),
-                                ],
-                              ],
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        widget.diagnosticEvents[i],
+                                        style: TextStyle(
+                                          fontSize: 12 * widget.scale,
+                                          height: 1.35,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                       ],
@@ -768,66 +1228,26 @@ class _SettingsTabViewState extends State<SettingsTabView> {
     );
   }
 
-  Future<void> _openAboutSheet(BuildContext context) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) {
-        final c = OfflineSosTheme.colorsOf(ctx);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Privacy & About',
-                style: TextStyle(
-                  fontSize: 17 * widget.scale,
-                  fontWeight: FontWeight.w800,
-                  color: c.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 12),
-              const _InfoSheetRow(label: 'App', value: 'Offline SOS v2.1'),
-              const _InfoSheetRow(
-                label: 'Transport',
-                value: 'Bluetooth + Wi-Fi via Nearby Connections',
-              ),
-              const _InfoSheetRow(
-                label: 'Privacy',
-                value: 'Local-only storage · zero cloud servers',
-              ),
-              _InfoSheetRow(
-                label: 'Service ID',
-                value: NearbyMeshService.defaultServiceId,
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
     final s = widget.scale;
     final kbUsed = (widget.storageBytes / 1024).toStringAsFixed(1);
 
-    final allRows = <_PreferenceItem>[
+    final generalRows = <_PreferenceItem>[
       _PreferenceItem(
         icon: widget.isDark
             ? Icons.dark_mode_outlined
             : Icons.light_mode_outlined,
+        iconColor: const Color(0xFF8B5CF6),
         title: 'Appearance',
         valueText: widget.isDark ? 'Dark' : 'Light',
-        keywords: 'theme dark light mode color',
+        keywords: 'theme dark light mode color appearance',
         onTap: widget.onToggleTheme,
       ),
       _PreferenceItem(
         icon: Icons.shield_outlined,
+        iconColor: c.success,
         title: 'Run in Background',
         keywords: 'run in background guard service foreground monitoring',
         trailingWidget: Switch(
@@ -841,27 +1261,43 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         icon: widget.notifMode == 'off'
             ? Icons.notifications_off_outlined
             : Icons.notifications_none_rounded,
+        iconColor: c.accent,
         title: 'Notifications',
         valueText: _notifShortLabel(),
         keywords: 'notifications alerts sound mute',
-        onTap: () => _openNotificationsSheet(context),
+        onTap: () => _openNotificationsDialog(context),
+      ),
+      _PreferenceItem(
+        icon: Icons.calendar_month_outlined,
+        iconColor: c.info,
+        title: 'Date, Time & Location',
+        subtitle: _formatSummaryLabel(),
+        valueText: 'Edit',
+        keywords: 'date time location format am pm gps presets',
+        onTap: () => _openDisplayFormatsDialog(context),
       ),
       _PreferenceItem(
         icon: Icons.text_fields_rounded,
+        iconColor: c.info,
         title: 'Text Size',
         valueText: '${(widget.textScale * 100).round()}%',
-        keywords: 'font accessibility text scale size',
-        onTap: () => _openTextScaleSheet(context),
+        keywords: 'text size font accessibility scale',
+        onTap: () => _openTextSizeDialog(context),
       ),
+    ];
+
+    final meshRows = <_PreferenceItem>[
       _PreferenceItem(
         icon: Icons.local_offer_outlined,
+        iconColor: c.accent,
         title: 'Tags & Preset Messages',
         valueText: '${widget.allTags.length}',
         keywords: 'tags presets custom sos alert routing',
-        onTap: () => _openTagManagerSheet(context),
+        onTap: () => _openTagManagerDialog(context),
       ),
       _PreferenceItem(
         icon: Icons.hub_outlined,
+        iconColor: c.success,
         title: 'Mesh Diagnostics',
         valueText:
             '${widget.connectedPeers.length} peer${widget.connectedPeers.length == 1 ? '' : 's'}',
@@ -870,64 +1306,63 @@ class _SettingsTabViewState extends State<SettingsTabView> {
       ),
       _PreferenceItem(
         icon: Icons.refresh_rounded,
+        iconColor: c.info,
         title: 'Rescan Mesh Network',
         valueText: widget.meshActive ? 'Active' : 'Idle',
         keywords: 'rescan refresh discover bluetooth wifi',
         onTap: () => widget.onRestartMesh?.call(),
       ),
-      _PreferenceItem(
-        icon: Icons.settings_ethernet_rounded,
-        title: 'Mesh Configuration',
-        valueText: 'Cluster',
-        keywords: 'cluster network hops configuration service',
-        onTap: () => _openMeshConfigSheet(context),
-      ),
+    ];
+
+    final systemRows = <_PreferenceItem>[
       _PreferenceItem(
         icon: Icons.admin_panel_settings_outlined,
+        iconColor: const Color(0xFF8B5CF6),
         title: 'Permissions',
-        valueText: 'System',
-        keywords: 'permissions bluetooth location nearby',
-        onTap: () => widget.onOpenPermissions?.call(),
+        subtitle: 'Allowed & unallowed permissions',
+        valueText: 'Review',
+        keywords: 'permissions bluetooth location nearby allowed denied wifi',
+        onTap: () => _openPermissionsDialog(context),
       ),
       _PreferenceItem(
         icon: Icons.battery_saver_rounded,
+        iconColor: c.success,
         title: 'Battery Optimization',
-        valueText: 'Unrestricted',
-        keywords: 'battery power saver background exemption',
+        subtitle: 'Open system settings for Unrestricted mode',
+        valueText: 'Settings',
+        keywords: 'battery power saver background unrestricted exemption',
         onTap: () => widget.onRequestBatteryOptimization?.call(),
       ),
       _PreferenceItem(
         icon: Icons.storage_outlined,
+        iconColor: c.warning,
         title: 'Storage & Activity',
+        subtitle:
+            '${widget.storedMessageCount} msgs · ${widget.duplicatesDropped} dropped',
         valueText: '$kbUsed KB',
         keywords: 'storage bytes packets log activity',
-        onTap: () => _openStorageAndLogSheet(context),
-      ),
-      _PreferenceItem(
-        icon: Icons.info_outline_rounded,
-        title: 'Privacy & About',
-        valueText: 'v2.1',
-        keywords: 'about privacy version info',
-        onTap: () => _openAboutSheet(context),
+        onTap: () => _openStorageAndLogDialog(context),
       ),
     ];
 
     final query = _searchQuery.trim().toLowerCase();
-    final visibleRows = query.isEmpty
-        ? allRows
-        : allRows
+    final allSearchable = [...generalRows, ...meshRows, ...systemRows];
+    final filteredRows = query.isEmpty
+        ? null
+        : allSearchable
               .where(
                 (r) =>
                     r.title.toLowerCase().contains(query) ||
+                    (r.subtitle?.toLowerCase().contains(query) ?? false) ||
                     r.keywords.contains(query),
               )
               .toList();
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(0, 4, 0, widget.bottomInset + 24),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, widget.bottomInset + 24),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 6, 12, 10),
+          padding: const EdgeInsets.fromLTRB(2, 6, 0, 12),
           child: Row(
             children: [
               Expanded(
@@ -951,7 +1386,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                             vertical: 10,
                           ),
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             borderSide: BorderSide(color: c.border),
                           ),
                         ),
@@ -959,7 +1394,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                     : Text(
                         'Preferences',
                         style: TextStyle(
-                          fontSize: 20 * s,
+                          fontSize: 21 * s,
                           fontWeight: FontWeight.w800,
                           color: c.textPrimary,
                         ),
@@ -989,65 +1424,59 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         ),
 
         if (widget.meshDiagnosticHint != null &&
-            widget.meshDiagnosticHint!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: c.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: c.warning),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded, size: 17, color: c.warning),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.meshDiagnosticHint!,
-                      style: TextStyle(
-                        fontSize: 12 * s,
-                        color: c.warning,
-                        fontWeight: FontWeight.w600,
-                      ),
+            widget.meshDiagnosticHint!.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: c.warning),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, size: 17, color: c.warning),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.meshDiagnosticHint!,
+                    style: TextStyle(
+                      fontSize: 12 * s,
+                      color: c.warning,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-
-        if (visibleRows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 36),
-            child: Center(
-              child: Text(
-                'No matching settings found',
-                style: TextStyle(fontSize: 14 * s, color: c.textMuted),
-              ),
-            ),
-          )
-        else
-          Material(
-            color: c.surface,
-            child: Column(
-              children: [
-                Divider(height: 1, color: c.borderSubtle),
-                for (int i = 0; i < visibleRows.length; i++) ...[
-                  _PreferenceListRow(
-                    item: visibleRows[i],
-                    scale: s,
-                  ),
-                  Divider(
-                    height: 1,
-                    indent: i == visibleRows.length - 1 ? 0 : 58,
-                    color: c.borderSubtle,
-                  ),
-                ],
+                ),
               ],
             ),
           ),
+          const SizedBox(height: 12),
+        ],
+
+        if (filteredRows != null) ...[
+          if (filteredRows.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 34),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: c.border),
+              ),
+              child: Center(
+                child: Text(
+                  'No matching settings found',
+                  style: TextStyle(fontSize: 14 * s, color: c.textMuted),
+                ),
+              ),
+            )
+          else
+            _PreferenceGroupCard(items: filteredRows, scale: s),
+        ] else ...[
+          _PreferenceGroupCard(items: generalRows, scale: s),
+          const SizedBox(height: 12),
+          _PreferenceGroupCard(items: meshRows, scale: s),
+          const SizedBox(height: 12),
+          _PreferenceGroupCard(items: systemRows, scale: s),
+        ],
       ],
     );
   }
@@ -1055,7 +1484,9 @@ class _SettingsTabViewState extends State<SettingsTabView> {
 
 class _PreferenceItem {
   final IconData icon;
+  final Color iconColor;
   final String title;
+  final String? subtitle;
   final String? valueText;
   final String keywords;
   final Widget? trailingWidget;
@@ -1063,12 +1494,43 @@ class _PreferenceItem {
 
   const _PreferenceItem({
     required this.icon,
+    required this.iconColor,
     required this.title,
+    this.subtitle,
     this.valueText,
     required this.keywords,
     this.trailingWidget,
     this.onTap,
   });
+}
+
+class _PreferenceGroupCard extends StatelessWidget {
+  final List<_PreferenceItem> items;
+  final double scale;
+
+  const _PreferenceGroupCard({required this.items, required this.scale});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    return Material(
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: c.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (int i = 0; i < items.length; i++) ...[
+            _PreferenceListRow(item: items[i], scale: scale),
+            if (i < items.length - 1)
+              Divider(height: 1, indent: 56, color: c.borderSubtle),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _PreferenceListRow extends StatelessWidget {
@@ -1080,51 +1542,176 @@ class _PreferenceListRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
+    final badgeColor = c.readableTagColor(item.iconColor);
     return InkWell(
       onTap: item.onTap,
-      highlightColor: c.solidTint(c.accent, 0.14),
-      splashColor: c.solidTint(c.accent, 0.10),
+      highlightColor: c.solidTint(c.accent, 0.12),
+      splashColor: c.solidTint(c.accent, 0.08),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
         child: Row(
           children: [
-            Icon(item.icon, size: 22, color: c.textPrimary),
-            const SizedBox(width: 16),
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: c.solidTint(badgeColor, 0.16),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(item.icon, size: 17.5, color: badgeColor),
+            ),
+            const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                item.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15 * scale,
-                  fontWeight: FontWeight.w500,
-                  color: c.textPrimary,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    item.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14 * scale,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  if (item.subtitle != null && item.subtitle!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      item.subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11 * scale,
+                        color: c.textMuted,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (item.trailingWidget != null)
               item.trailingWidget!
             else ...[
               if (item.valueText != null) ...[
-                Text(
-                  item.valueText!,
-                  style: TextStyle(
-                    fontSize: 12.5 * scale,
-                    fontWeight: FontWeight.w600,
-                    color: c.textMuted,
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 118),
+                  child: Text(
+                    item.valueText!,
+                    maxLines: 2,
+                    textAlign: TextAlign.right,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5 * scale,
+                      fontWeight: FontWeight.w600,
+                      color: c.textMuted,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
               ],
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 20,
-                color: c.textMuted,
-              ),
+              Icon(Icons.chevron_right_rounded, size: 19, color: c.textMuted),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+class _SolidBoxDialog extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String? subtitle;
+  final Widget child;
+
+  const _SolidBoxDialog({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    this.subtitle,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    return Dialog(
+      backgroundColor: c.surface,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(22),
+        side: BorderSide(color: c.border),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                _ColoredIconTile(icon: icon, color: iconColor),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      if (subtitle != null && subtitle!.isNotEmpty)
+                        Text(
+                          subtitle!,
+                          style: TextStyle(fontSize: 11.5, color: c.textMuted),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => Navigator.pop(context),
+                  icon: Icon(Icons.close_rounded, color: c.textMuted),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ColoredIconTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+
+  const _ColoredIconTile({required this.icon, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    final readable = c.readableTagColor(color);
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: c.solidTint(readable, 0.16),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.solidBorder(readable, 0.35)),
+      ),
+      child: Icon(icon, size: 18, color: readable),
     );
   }
 }
@@ -1157,19 +1744,22 @@ class _StorageSheetStat extends StatelessWidget {
         children: [
           Icon(icon, size: 16, color: color),
           const SizedBox(height: 5),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w800,
-              color: c.textPrimary,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: c.textPrimary,
+              ),
             ),
           ),
           Text(
             label,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 10.5,
@@ -1183,47 +1773,185 @@ class _StorageSheetStat extends StatelessWidget {
   }
 }
 
-class _InfoSheetRow extends StatelessWidget {
+class _FormatSelectorButtonTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
   final String label;
-  final String value;
+  final String valueLabel;
+  final VoidCallback onTap;
 
-  const _InfoSheetRow({required this.label, required this.value});
+  const _FormatSelectorButtonTile({
+    required this.icon,
+    required this.color,
+    required this.label,
+    required this.valueLabel,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
+    return Material(
+      color: c.surfaceSecondary,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: c.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          child: Row(
+            children: [
+              _ColoredIconTile(icon: icon, color: color),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      valueLabel,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: c.solidTint(color, 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.solidBorder(color, 0.42)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Select',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: color,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 16,
+                      color: color,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PermissionStatusTile extends StatelessWidget {
+  final MeshPermissionItem item;
+  final VoidCallback? onAllow;
+
+  const _PermissionStatusTile({required this.item, this.onAllow});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    final statusColor = item.granted ? c.success : c.warning;
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      margin: const EdgeInsets.only(bottom: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
       decoration: BoxDecoration(
         color: c.surfaceSecondary,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: c.borderSubtle),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(
+          color: c.solidBorder(statusColor, item.granted ? 0.32 : 0.48),
+        ),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 96,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: c.textMuted,
-              ),
-            ),
-          ),
+          _ColoredIconTile(icon: item.icon, color: statusColor),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-                color: c.textPrimary,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                Text(
+                  item.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: c.textSecondary),
+                ),
+              ],
             ),
           ),
+          const SizedBox(width: 8),
+          if (item.granted)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: c.solidTint(c.success, 0.16),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Text(
+                'Allowed',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: c.success,
+                ),
+              ),
+            )
+          else if (onAllow != null)
+            FilledButton.tonal(
+              onPressed: onAllow,
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                backgroundColor: c.solidTint(c.warning, 0.2),
+                foregroundColor: c.warning,
+              ),
+              child: const Text(
+                'Allow',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
+              ),
+            )
+          else
+            Text(
+              'Denied',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: c.warning,
+              ),
+            ),
         ],
       ),
     );

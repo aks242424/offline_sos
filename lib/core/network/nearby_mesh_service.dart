@@ -191,9 +191,7 @@ class NearbyMeshService {
           } else {
             onLog?.call('Connection result for $label: $status');
             onPeerDisconnected(endId);
-            // Let the remote peer initiate first when its name sorts earlier, then fall
-      // back to initiating locally if no link completes within 4 seconds.
-      _scheduleRetry(
+            _scheduleRetry(
               localAdvertiserName: localAdvertiserName,
               endpointId: endId,
               endpointName: label,
@@ -226,9 +224,7 @@ class NearbyMeshService {
         onPeerConnected(endpointId, label);
       } else {
         onLog?.call('requestConnection error ($endpointId): $errStr');
-        // Let the remote peer initiate first when its name sorts earlier, then fall
-      // back to initiating locally if no link completes within 4 seconds.
-      _scheduleRetry(
+        _scheduleRetry(
           localAdvertiserName: localAdvertiserName,
           endpointId: endpointId,
           endpointName: endpointName,

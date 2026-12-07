@@ -422,7 +422,7 @@ class _EmergencyTabViewState extends State<EmergencyTabView>
             crossAxisCount: 3,
             mainAxisSpacing: 10,
             crossAxisSpacing: 10,
-            childAspectRatio: 1.08,
+            childAspectRatio: 0.98,
           ),
           itemBuilder: (context, idx) {
             final item = widget.tiles[idx];
@@ -455,13 +455,13 @@ class _EmergencyTabViewState extends State<EmergencyTabView>
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Container(
-                              width: 30,
-                              height: 30,
+                              width: 28,
+                              height: 28,
                               decoration: BoxDecoration(
                                 color: c.solidTint(tagColor, 0.18),
                                 borderRadius: BorderRadius.circular(9),
                               ),
-                              child: Icon(item.icon, size: 17, color: tagColor),
+                              child: Icon(item.icon, size: 16, color: tagColor),
                             ),
                             if (editableSlot)
                               InkWell(
@@ -484,30 +484,36 @@ class _EmergencyTabViewState extends State<EmergencyTabView>
                               ),
                           ],
                         ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5 * s,
-                                fontWeight: FontWeight.w800,
-                                color: c.textPrimary,
-                              ),
+                        const SizedBox(height: 4),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.bottomLeft,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 12 * s,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                Text(
+                                  item.sendAsAlert ? 'Alert' : 'Chat',
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 10 * s,
+                                    fontWeight: FontWeight.w700,
+                                    color: tagColor,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              item.sendAsAlert ? 'Alert' : 'Chat',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10 * s,
-                                fontWeight: FontWeight.w700,
-                                color: tagColor,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ],
                     ),
@@ -658,24 +664,28 @@ class _StatusIndicatorBox extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 6),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11 * scale,
-                  fontWeight: FontWeight.w800,
-                  color: c.textPrimary,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 11 * scale,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
-              Text(
-                stateLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10 * scale,
-                  fontWeight: FontWeight.w700,
-                  color: accent,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  stateLabel,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 10 * scale,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
                 ),
               ),
             ],

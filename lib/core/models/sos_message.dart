@@ -8,6 +8,7 @@ class SosMessage {
   final String? targetNode;
   final bool isDirect;
   final String category;
+  final List<String> tags;
   final bool routeAsAlert;
   final String text;
   final bool includesLocation;
@@ -26,6 +27,7 @@ class SosMessage {
     this.targetNode,
     required this.isDirect,
     required this.category,
+    this.tags = const [],
     this.routeAsAlert = false,
     required this.text,
     required this.includesLocation,
@@ -45,6 +47,7 @@ class SosMessage {
     String? targetNode,
     bool? isDirect,
     String? category,
+    List<String>? tags,
     bool? routeAsAlert,
     String? text,
     bool? includesLocation,
@@ -63,6 +66,7 @@ class SosMessage {
       targetNode: targetNode ?? this.targetNode,
       isDirect: isDirect ?? this.isDirect,
       category: category ?? this.category,
+      tags: tags ?? this.tags,
       routeAsAlert: routeAsAlert ?? this.routeAsAlert,
       text: text ?? this.text,
       includesLocation: includesLocation ?? this.includesLocation,
@@ -93,12 +97,22 @@ class SosMessage {
     return '$hour12:$minute $period';
   }
 
-  bool get isAlertItem {
-    if (routeAsAlert) return true;
-    final normalized = category.trim().toLowerCase();
-    return normalized == 'sos' ||
-        normalized == 'medical' ||
-        normalized == 'trapped';
+  bool get isAlertItem => !isDirect && routeAsAlert;
+
+  /// Multi-tag display labels; falls back to [category] for older packets.
+  List<String> get allTags {
+    final seen = <String>{};
+    final resolved = <String>[];
+    for (final raw in tags) {
+      final clean = raw.trim();
+      if (clean.isEmpty) continue;
+      if (seen.add(clean.toLowerCase())) {
+        resolved.add(clean);
+      }
+    }
+    if (resolved.isNotEmpty) return resolved;
+    final cleanCategory = category.trim();
+    return [cleanCategory.isEmpty ? 'Chat' : cleanCategory];
   }
 
   Map<String, dynamic> toJson() => {
@@ -108,6 +122,7 @@ class SosMessage {
     'targetNode': targetNode,
     'isDirect': isDirect,
     'category': category,
+    'tags': tags,
     'routeAsAlert': routeAsAlert,
     'text': text,
     'includesLocation': includesLocation,
@@ -120,25 +135,48 @@ class SosMessage {
     'isArchived': isArchived,
   };
 
-  factory SosMessage.fromJson(Map<String, dynamic> json) => SosMessage(
-    messageId: json['messageId']?.toString() ?? '',
-    senderNode: json['senderNode']?.toString() ?? 'Unknown',
-    senderRole: json['senderRole']?.toString() ?? 'Owner',
-    targetNode: json['targetNode']?.toString(),
-    isDirect: json['isDirect'] == true,
-    category: json['category']?.toString() ?? 'Chat',
-    routeAsAlert: json['routeAsAlert'] == true,
-    text: json['text']?.toString() ?? '',
-    includesLocation: json['includesLocation'] == true,
-    lat: (json['lat'] as num?)?.toDouble(),
-    lng: (json['lng'] as num?)?.toDouble(),
-    hopCount: (json['hopCount'] as num?)?.toInt() ?? 0,
-    timestamp:
-        json['timestamp']?.toString() ?? DateTime.now().toIso8601String(),
-    deliveryStatus: json['deliveryStatus']?.toString() ?? 'Received',
-    sendDurationText: json['sendDurationText']?.toString(),
-    isArchived: json['isArchived'] == true,
-  );
+  factory SosMessage.fromJson(Map<String, dynamic> json) {
+    final rawTags = json['tags'];
+    final parsedTags = <String>[];
+    if (rawTags is List) {
+      for (final entry in rawTags) {
+        final clean = entry.toString().trim();
+        if (clean.isNotEmpty) parsedTags.add(clean);
+      }
+    }
+    final rawCategory = json['category']?.toString().trim() ?? '';
+    final category = rawCategory.isNotEmpty
+        ? rawCategory
+        : (parsedTags.isNotEmpty ? parsedTags.first : 'Chat');
+    final isDirect = json['isDirect'] == true;
+    final hasExplicitRoute =
+        json.containsKey('routeAsAlert') && json['routeAsAlert'] != null;
+    final routeAsAlert = !isDirect &&
+        (hasExplicitRoute
+            ? json['routeAsAlert'] == true
+            : category.toLowerCase() != 'chat');
+
+    return SosMessage(
+      messageId: json['messageId']?.toString() ?? '',
+      senderNode: json['senderNode']?.toString() ?? 'Unknown',
+      senderRole: json['senderRole']?.toString() ?? 'Owner',
+      targetNode: json['targetNode']?.toString(),
+      isDirect: isDirect,
+      category: category,
+      tags: parsedTags,
+      routeAsAlert: routeAsAlert,
+      text: json['text']?.toString() ?? '',
+      includesLocation: json['includesLocation'] == true,
+      lat: (json['lat'] as num?)?.toDouble(),
+      lng: (json['lng'] as num?)?.toDouble(),
+      hopCount: (json['hopCount'] as num?)?.toInt() ?? 0,
+      timestamp:
+          json['timestamp']?.toString() ?? DateTime.now().toIso8601String(),
+      deliveryStatus: json['deliveryStatus']?.toString() ?? 'Received',
+      sendDurationText: json['sendDurationText']?.toString(),
+      isArchived: json['isArchived'] == true,
+    );
+  }
 
   Uint8List toBytes() => Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
 

@@ -123,13 +123,16 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
                 runSpacing: 8,
                 children: widget.retentionOptions.map((days) {
                   final selected = widget.autoDeleteDays == days;
+                  final isNever = days <= 0;
                   return ChoiceChip(
                     avatar: Icon(
-                      Icons.schedule_rounded,
+                      isNever
+                          ? Icons.all_inclusive_rounded
+                          : Icons.schedule_rounded,
                       size: 15,
                       color: selected ? colors.info : colors.textMuted,
                     ),
-                    label: Text('$days days'),
+                    label: Text(isNever ? 'Never' : '$days days'),
                     selected: selected,
                     onSelected: (_) {
                       Navigator.pop(ctx);
@@ -439,14 +442,14 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
       }
       if (_filterMode == 'pending' && !_isPending(m)) return false;
       if (_selectedFilterTags.isNotEmpty &&
-          !_selectedFilterTags.contains(m.category)) {
+          !m.allTags.any(_selectedFilterTags.contains)) {
         return false;
       }
       if (query.isNotEmpty) {
         final match =
             m.text.toLowerCase().contains(query) ||
             m.senderNode.toLowerCase().contains(query) ||
-            m.category.toLowerCase().contains(query);
+            m.allTags.any((t) => t.toLowerCase().contains(query));
         if (!match) return false;
       }
       return true;
@@ -454,7 +457,9 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
 
     final Map<String, int> tagCounts = {};
     for (final m in widget.archivedItems) {
-      tagCounts[m.category] = (tagCounts[m.category] ?? 0) + 1;
+      for (final tagName in m.allTags.toSet()) {
+        tagCounts[tagName] = (tagCounts[tagName] ?? 0) + 1;
+      }
     }
 
     final activeFilterCount =
@@ -512,7 +517,9 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
                           ),
                         ),
                         Text(
-                          'Auto-cleans after ${widget.autoDeleteDays} days',
+                          widget.autoDeleteDays <= 0
+                              ? 'Kept permanently until deleted'
+                              : 'Auto-cleans after ${widget.autoDeleteDays} days',
                           style: TextStyle(
                             fontSize: 11 * s,
                             color: c.textMuted,
@@ -538,13 +545,17 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            Icons.auto_delete_outlined,
+                            widget.autoDeleteDays <= 0
+                                ? Icons.all_inclusive_rounded
+                                : Icons.auto_delete_outlined,
                             size: 13.5,
                             color: c.info,
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '${widget.autoDeleteDays}d purge',
+                            widget.autoDeleteDays <= 0
+                                ? 'Never'
+                                : '${widget.autoDeleteDays}d purge',
                             style: TextStyle(
                               fontSize: 11 * s,
                               fontWeight: FontWeight.w700,
@@ -620,6 +631,42 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
                   ),
                 ],
               ),
+              if (widget.archivedItems.isNotEmpty) ...[
+                const SizedBox(height: 11),
+                Divider(height: 1, color: c.borderSubtle),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ArchiveActionButton(
+                        key: const ValueKey<String>('archive_vault_select_all'),
+                        icon: allArchivedSelected
+                            ? Icons.deselect_rounded
+                            : Icons.select_all_rounded,
+                        label: allArchivedSelected
+                            ? 'Unselect All'
+                            : 'Select All',
+                        color: c.info,
+                        onTap: () => widget.onToggleSelectAllArchived(
+                          filtered.isNotEmpty ? filtered : widget.archivedItems,
+                        ),
+                      ),
+                    ),
+                    if (widget.onClearAllArchive != null) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _ArchiveActionButton(
+                          key: const ValueKey<String>('archive_vault_delete_all'),
+                          icon: Icons.delete_forever_rounded,
+                          label: 'Delete All',
+                          color: c.danger,
+                          onTap: widget.onClearAllArchive!,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -635,7 +682,7 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
                   controller: _searchCtrl,
                   onChanged: (v) => setState(() => _searchQuery = v),
                   decoration: InputDecoration(
-                    hintText: 'Search archived messages…',
+                    hintText: 'Search archive…',
                     isDense: true,
                     prefixIcon: Icon(
                       Icons.search_rounded,
@@ -757,88 +804,95 @@ class _ArchiveTabViewState extends State<ArchiveTabView> {
           ),
         ],
 
-        if (filtered.isNotEmpty) ...[
+        if (widget.selectedArchiveIds.isNotEmpty) ...[
           const SizedBox(height: 10),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: c.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: c.border),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: c.solidBorder(c.info, 0.45)),
             ),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  onPressed: () => widget.onToggleSelectAllArchived(filtered),
-                  icon: Icon(
-                    allArchivedSelected
-                        ? Icons.deselect_rounded
-                        : Icons.select_all_rounded,
-                    size: 16,
-                    color: c.info,
-                  ),
-                  label: Text(
-                    allArchivedSelected ? 'Unselect All' : 'Select All',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: c.info,
-                    ),
-                  ),
-                ),
-                if (widget.selectedArchiveIds.isNotEmpty) ...[
-                  FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: c.solidTint(c.success, 0.16),
-                      foregroundColor: c.success,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => widget.onRestoreArchiveIds(
-                      widget.selectedArchiveIds.toList(),
-                    ),
-                    icon: const Icon(Icons.unarchive_rounded, size: 15),
-                    label: Text('Restore (${widget.selectedArchiveIds.length})'),
-                  ),
-                  FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: c.solidTint(c.danger, 0.16),
-                      foregroundColor: c.danger,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: () => widget.onDeleteArchiveIds(
-                      widget.selectedArchiveIds.toList(),
-                    ),
-                    icon: const Icon(Icons.delete_forever_rounded, size: 15),
-                    label: Text('Delete (${widget.selectedArchiveIds.length})'),
-                  ),
-                ] else if (widget.onClearAllArchive != null)
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                    ),
-                    onPressed: widget.onClearAllArchive,
-                    icon: Icon(
-                      Icons.delete_sweep_rounded,
-                      size: 16,
-                      color: c.danger,
-                    ),
-                    label: Text(
-                      'Clear All',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: c.danger,
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.solidTint(c.info, 0.16),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.checklist_rounded,
+                            size: 14,
+                            color: c.info,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${widget.selectedArchiveIds.length} Selected',
+                            style: TextStyle(
+                              fontSize: 11.5 * s,
+                              fontWeight: FontWeight.w800,
+                              color: c.info,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
+                    const Spacer(),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      onPressed: () => widget.onToggleSelectAllArchived(
+                        filtered.isNotEmpty ? filtered : widget.archivedItems,
+                      ),
+                      child: Text(
+                        allArchivedSelected ? 'Unselect' : 'Select All',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: c.info,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _ArchiveActionButton(
+                        icon: Icons.unarchive_rounded,
+                        label: 'Restore (${widget.selectedArchiveIds.length})',
+                        color: c.success,
+                        onTap: () => widget.onRestoreArchiveIds(
+                          widget.selectedArchiveIds.toList(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _ArchiveActionButton(
+                        icon: Icons.delete_forever_rounded,
+                        label: 'Delete (${widget.selectedArchiveIds.length})',
+                        color: c.danger,
+                        onTap: () => widget.onDeleteArchiveIds(
+                          widget.selectedArchiveIds.toList(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -945,27 +999,97 @@ class _StorageColorStatCard extends StatelessWidget {
             child: Icon(icon, size: 13.5, color: readable),
           ),
           const SizedBox(height: 7),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14 * scale,
-              fontWeight: FontWeight.w800,
-              color: readable,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14 * scale,
+                fontWeight: FontWeight.w800,
+                color: readable,
+              ),
             ),
           ),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10.2 * scale,
-              fontWeight: FontWeight.w700,
-              color: c.textSecondary,
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 10.2 * scale,
+                fontWeight: FontWeight.w700,
+                color: c.textSecondary,
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ArchiveActionButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _ArchiveActionButton({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    return Material(
+      color: c.solidTint(color, 0.14),
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.solidBorder(color, 0.45)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: c.solidTint(color, 0.24),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Icon(icon, size: 14, color: color),
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

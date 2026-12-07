@@ -1,8 +1,8 @@
 name: offline_sos
-description: "Offline-first store-and-forward disaster mesh communication app for Android."
+description: "Decentralized peer-to-peer disaster communication network using Bluetooth and Wi-Fi Direct store-and-forward mesh routing."
 publish_to: "none"
 
-version: 1.0.0
+version: 2.0.0+1
 
 environment:
   sdk: ^3.14.0

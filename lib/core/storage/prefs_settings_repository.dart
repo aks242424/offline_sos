@@ -9,6 +9,9 @@ class MeshSettingsSnapshot {
   final String? pinCode;
   final String securityQuestion;
   final String securityAnswer;
+  final int pinLockDurationSeconds;
+  final int pinFailedAttempts;
+  final int pinLockedUntilMs;
   final String guardianName;
   final String guardianPhone;
   final String guardianRelationship;
@@ -38,6 +41,10 @@ class MeshSettingsSnapshot {
     required this.pinCode,
     required this.securityQuestion,
     required this.securityAnswer,
+    this.pinLockDurationSeconds =
+        PrefsSettingsRepository.defaultPinLockDurationSeconds,
+    this.pinFailedAttempts = 0,
+    this.pinLockedUntilMs = 0,
     required this.guardianName,
     required this.guardianPhone,
     this.guardianRelationship = '',
@@ -65,10 +72,20 @@ class MeshSettingsSnapshot {
 }
 
 class PrefsSettingsRepository {
+  static const int maxPinAttempts = 5;
+  static const int defaultPinLockDurationSeconds = 60;
+  static const List<int> pinLockDurationOptions = [30, 60, 300, 900, 1800];
+
   static const String _prefDeviceName = 'offline_sos_device_name_v20';
   static const String _prefPinCode = 'offline_sos_4digit_pin_v20';
   static const String _prefSecQuestion = 'offline_sos_sec_question_v20';
   static const String _prefSecAnswer = 'offline_sos_sec_answer_v20';
+  static const String _prefPinLockDurationSeconds =
+      'offline_sos_pin_lock_duration_sec_v1';
+  static const String _prefPinFailedAttempts =
+      'offline_sos_pin_failed_attempts_v1';
+  static const String _prefPinLockedUntilMs =
+      'offline_sos_pin_locked_until_ms_v1';
   static const String _prefCustomTagEntries =
       'offline_sos_custom_tag_entries_v20';
   static const String _prefTagAlertMap = 'offline_sos_tag_alert_map_v20';
@@ -183,6 +200,14 @@ class PrefsSettingsRepository {
           ? savedQ
           : allowedSecurityQuestions.first,
       securityAnswer: savedA,
+      pinLockDurationSeconds: (prefs.getInt(_prefPinLockDurationSeconds) ??
+              defaultPinLockDurationSeconds)
+          .clamp(15, 86400),
+      pinFailedAttempts: (prefs.getInt(_prefPinFailedAttempts) ?? 0).clamp(
+        0,
+        999,
+      ),
+      pinLockedUntilMs: prefs.getInt(_prefPinLockedUntilMs) ?? 0,
       guardianName: savedGName,
       guardianPhone: savedGPhone,
       guardianRelationship: savedGRel,
@@ -269,17 +294,37 @@ class PrefsSettingsRepository {
     await prefs.setString(_prefPinCode, pin);
     await prefs.setString(_prefSecQuestion, question);
     await prefs.setString(_prefSecAnswer, answer);
+    await prefs.setInt(_prefPinFailedAttempts, 0);
+    await prefs.setInt(_prefPinLockedUntilMs, 0);
+  }
+
+  Future<void> savePinLockDurationSeconds(int seconds) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefPinLockDurationSeconds, seconds.clamp(15, 86400));
+  }
+
+  Future<void> savePinLockState({
+    required int failedAttempts,
+    required int lockedUntilMs,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_prefPinFailedAttempts, failedAttempts);
+    await prefs.setInt(_prefPinLockedUntilMs, lockedUntilMs);
   }
 
   Future<void> resetPin(String newPin) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefPinCode, newPin);
+    await prefs.setInt(_prefPinFailedAttempts, 0);
+    await prefs.setInt(_prefPinLockedUntilMs, 0);
   }
 
   Future<void> clearPin() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefPinCode);
     await prefs.remove(_prefSecAnswer);
+    await prefs.remove(_prefPinFailedAttempts);
+    await prefs.remove(_prefPinLockedUntilMs);
   }
 
   Future<void> saveOwnerAndPersonalDetails({

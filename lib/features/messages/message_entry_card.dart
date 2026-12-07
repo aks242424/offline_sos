@@ -5,27 +5,14 @@ import '../../core/models/tag_models.dart';
 import '../../core/ui/feed_theme_presets.dart';
 import '../../core/ui/futuristic_widgets.dart';
 import '../../core/ui/mesh_theme.dart';
+import '../../core/utils/display_formatters.dart';
 
 /// Message card colored distinctly by sender (Self vs deterministic remote device)
 /// while labeling the packet category using the tag's own color, icon, and name.
 class MessageEntryCard extends StatelessWidget {
-  static const List<String> _months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-
   final SosMessage item;
   final MeshTagItem tag;
+  final MeshTagItem Function(String tagName)? tagFor;
   final double scale;
   final bool isDark;
   final bool isOutgoing;
@@ -36,6 +23,7 @@ class MessageEntryCard extends StatelessWidget {
   final bool selectionModeActive;
   final int repeatCount;
   final int autoDeleteDays;
+  final MeshDisplayFormats displayFormats;
   final ValueChanged<bool?>? onSelectChanged;
   final VoidCallback? onMarkRead;
   final VoidCallback? onArchive;
@@ -48,6 +36,7 @@ class MessageEntryCard extends StatelessWidget {
     super.key,
     required this.item,
     required this.tag,
+    this.tagFor,
     required this.scale,
     required this.isDark,
     required this.isOutgoing,
@@ -58,6 +47,7 @@ class MessageEntryCard extends StatelessWidget {
     required this.selectionModeActive,
     required this.repeatCount,
     required this.autoDeleteDays,
+    this.displayFormats = MeshDisplayFormats.defaults,
     required this.onSelectChanged,
     this.onMarkRead,
     required this.onArchive,
@@ -67,19 +57,35 @@ class MessageEntryCard extends StatelessWidget {
     required this.onReply,
   });
 
-  String _formatClock(DateTime dt) {
-    final l = dt.toLocal();
-    return '${l.hour.toString().padLeft(2, '0')}:${l.minute.toString().padLeft(2, '0')}';
-  }
-
-  String _formatFullStamp(DateTime dt) {
-    final l = dt.toLocal();
-    final day = l.day.toString().padLeft(2, '0');
-    final mon = _months[l.month - 1];
-    return '$day $mon · ${_formatClock(dt)}';
+  List<MeshTagItem> _resolvedTags() {
+    final names = item.allTags;
+    final resolved = <MeshTagItem>[];
+    final seen = <String>{};
+    for (final name in names) {
+      final clean = name.trim();
+      if (clean.isEmpty || !seen.add(clean.toLowerCase())) continue;
+      if (tagFor != null) {
+        resolved.add(tagFor!(clean));
+      } else if (clean.toLowerCase() == tag.name.trim().toLowerCase()) {
+        resolved.add(tag);
+      } else {
+        resolved.add(
+          MeshTagItem(
+            name: clean,
+            subtitle: 'Tag',
+            icon: Icons.label_rounded,
+            color: tag.color,
+            sendAsAlert: item.routeAsAlert,
+            isCustom: true,
+          ),
+        );
+      }
+    }
+    return resolved.isEmpty ? [tag] : resolved;
   }
 
   String _expiryLabel() {
+    if (autoDeleteDays <= 0) return 'Kept permanently';
     final expiresAt = item.parsedTime.add(Duration(days: autoDeleteDays));
     final diff = expiresAt.difference(DateTime.now());
     if (diff.inHours <= 0) return 'Expires today';
@@ -181,7 +187,7 @@ class MessageEntryCard extends StatelessWidget {
                             ),
                           ),
                           Text(
-                            _formatFullStamp(item.parsedTime),
+                            displayFormats.formatDateTime(item.parsedTime),
                             style: TextStyle(
                               fontSize: 11.5 * scale,
                               color: sc.textMuted,
@@ -219,11 +225,18 @@ class MessageEntryCard extends StatelessWidget {
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    CyberStatusPill(
-                      icon: tag.icon,
-                      label: tag.name,
-                      color: tagColor,
-                    ),
+                    for (final resolvedTag in _resolvedTags())
+                      CyberStatusPill(
+                        icon: resolvedTag.icon,
+                        label: resolvedTag.name,
+                        color: sc.readableTagColor(resolvedTag.color),
+                      ),
+                    if (item.isDirect)
+                      CyberStatusPill(
+                        icon: Icons.lock_person_outlined,
+                        label: 'Direct',
+                        color: senderStyle.accent,
+                      ),
                     CyberStatusPill(
                       icon: Icons.devices_rounded,
                       label: isOutgoing ? 'You' : item.senderNode,
@@ -238,8 +251,10 @@ class MessageEntryCard extends StatelessWidget {
                     if (parsed.lat != null && parsed.lng != null)
                       CyberStatusPill(
                         icon: Icons.location_on_rounded,
-                        label:
-                            '${parsed.lat!.toStringAsFixed(5)}, ${parsed.lng!.toStringAsFixed(5)}',
+                        label: displayFormats.formatCoords(
+                          parsed.lat!,
+                          parsed.lng!,
+                        ),
                         color: sc.info,
                       ),
                     if (item.isArchived)
@@ -325,7 +340,7 @@ class MessageEntryCard extends StatelessWidget {
         : MeshSenderColorCatalog.forSender(item.senderNode);
     final senderAccent = senderStyle.accent;
     final cardBg = senderStyle.fillFor(isDark);
-    final tagColor = c.readableTagColor(tag.color);
+    final resolvedTags = _resolvedTags();
 
     final status = _resolvedStatus();
     final isPending = _isPendingStatus(status);
@@ -429,43 +444,6 @@ class MessageEntryCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: c.solidTint(tagColor, 0.16),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: c.solidBorder(tagColor, 0.42),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(tag.icon, size: 11, color: tagColor),
-                          const SizedBox(width: 4),
-                          Text(
-                            tag.name,
-                            style: TextStyle(
-                              fontSize: 10 * scale,
-                              fontWeight: FontWeight.w800,
-                              color: tagColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (item.isDirect) ...[
-                      const SizedBox(width: 5),
-                      Icon(
-                        Icons.lock_person_outlined,
-                        size: 13,
-                        color: senderAccent,
-                      ),
-                    ],
                     if (isUnread) ...[
                       const SizedBox(width: 6),
                       Container(
@@ -502,70 +480,147 @@ class MessageEntryCard extends StatelessWidget {
                         : FontWeight.w500,
                   ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
+                const SizedBox(height: 7),
+                // Line 1: Status + Tags + Direct indicator together in 1 row
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        isPending
+                            ? Icons.schedule_rounded
+                            : Icons.done_all_rounded,
+                        size: 13,
+                        color: isPending ? c.warning : c.success,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        status,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 10.5 * scale,
+                          fontWeight: FontWeight.w700,
+                          color: isPending ? c.warning : c.success,
+                        ),
+                      ),
+                      for (final resolvedTag in resolvedTags) ...[
+                        const SizedBox(width: 6),
+                        _MessageTagPill(
+                          colors: c,
+                          tag: resolvedTag,
+                          scale: scale,
+                        ),
+                      ],
+                      if (item.isDirect) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: c.solidTint(senderAccent, 0.12),
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: c.solidBorder(senderAccent, 0.34),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.lock_person_outlined,
+                                size: 11,
+                                color: senderAccent,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                'Direct',
+                                style: TextStyle(
+                                  fontSize: 9.8 * scale,
+                                  fontWeight: FontWeight.w800,
+                                  color: senderAccent,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 5),
+                // Line 2: Date · Time and Location fitted strictly on 1 line
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          isPending
-                              ? Icons.schedule_rounded
-                              : Icons.done_all_rounded,
-                          size: 13,
-                          color: isPending ? c.warning : c.success,
+                          Icons.schedule_rounded,
+                          size: 11.5,
+                          color: c.textMuted,
                         ),
                         const SizedBox(width: 4),
                         Text(
-                          status,
+                          displayFormats.formatDateTime(item.parsedTime),
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 10.5 * scale,
-                            fontWeight: FontWeight.w700,
-                            color: isPending ? c.warning : c.success,
+                            color: c.textMuted,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text(
+                            '•',
+                            style: TextStyle(
+                              fontSize: 10.5 * scale,
+                              color: c.textMuted,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: hasCoords ? onCopyGps : null,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                showGpsChip
+                                    ? Icons.location_on_rounded
+                                    : Icons.location_off_outlined,
+                                size: 12.5,
+                                color: showGpsChip ? c.info : c.textMuted,
+                              ),
+                              const SizedBox(width: 2.5),
+                              Text(
+                                hasCoords
+                                    ? displayFormats.formatCoords(
+                                        parsed.lat!,
+                                        parsed.lng!,
+                                      )
+                                    : (showGpsChip ? 'GPS saved' : 'No GPS'),
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 10.2 * scale,
+                                  fontWeight: FontWeight.w700,
+                                  color: showGpsChip ? c.info : c.textMuted,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                    Text(
-                      _formatClock(item.parsedTime),
-                      style: TextStyle(
-                        fontSize: 10.5 * scale,
-                        color: c.textMuted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    if (showGpsChip)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(6),
-                        onTap: onCopyGps,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.location_on_rounded,
-                              size: 12.5,
-                              color: c.info,
-                            ),
-                            if (hasCoords) ...[
-                              const SizedBox(width: 2),
-                              Text(
-                                '${parsed.lat!.toStringAsFixed(4)}, ${parsed.lng!.toStringAsFixed(4)}',
-                                style: TextStyle(
-                                  fontSize: 10.2 * scale,
-                                  fontWeight: FontWeight.w700,
-                                  color: c.info,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -600,6 +655,46 @@ class MessageEntryCard extends StatelessWidget {
           return false;
         },
         child: bubbleWidget,
+      ),
+    );
+  }
+}
+
+class _MessageTagPill extends StatelessWidget {
+  final OfflineSosColors colors;
+  final MeshTagItem tag;
+  final double scale;
+
+  const _MessageTagPill({
+    required this.colors,
+    required this.tag,
+    required this.scale,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tagColor = colors.readableTagColor(tag.color);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.solidTint(tagColor, 0.16),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: colors.solidBorder(tagColor, 0.42)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(tag.icon, size: 11, color: tagColor),
+          const SizedBox(width: 3.5),
+          Text(
+            tag.name,
+            style: TextStyle(
+              fontSize: 9.8 * scale,
+              fontWeight: FontWeight.w800,
+              color: tagColor,
+            ),
+          ),
+        ],
       ),
     );
   }

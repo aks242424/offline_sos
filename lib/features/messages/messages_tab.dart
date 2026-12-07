@@ -33,8 +33,11 @@ class MessagesSectionTabView extends StatefulWidget {
     String text, {
     String? peerId,
     bool attachLocation,
+    List<String> categories,
   })?
   onSendDirectChat;
+  final List<MeshTagItem> availableTags;
+  final Future<String?> Function()? onAddCustomTag;
   final VoidCallback? onRescanMesh;
   final MeshTagItem Function(String tagName) tagFor;
   final MeshEntryCardBuilder buildEntryCard;
@@ -59,6 +62,8 @@ class MessagesSectionTabView extends StatefulWidget {
     this.selectedTargetPeerId,
     this.onSelectDirectPeer,
     this.onSendDirectChat,
+    this.availableTags = const [],
+    this.onAddCustomTag,
     this.onRescanMesh,
     required this.tagFor,
     required this.buildEntryCard,
@@ -96,7 +101,47 @@ class _MessagesSectionTabViewState extends State<MessagesSectionTabView> {
   bool _filterPeerThread = false;
   bool _attachLocation = false;
   bool _sendingChat = false;
+  final List<String> _selectedVisualTags = ['Chat'];
   String _searchQuery = '';
+
+  List<String> get _effectiveSelectedTags =>
+      _selectedVisualTags.isEmpty ? const ['Chat'] : _selectedVisualTags;
+
+  void _toggleVisualTag(String tagName) {
+    final idx = _selectedVisualTags.indexWhere(
+      (e) => e.toLowerCase() == tagName.toLowerCase(),
+    );
+    if (idx >= 0) {
+      _selectedVisualTags.removeAt(idx);
+    } else {
+      _selectedVisualTags.add(tagName);
+    }
+  }
+
+  Future<void> _handleAddCustomTag(VoidCallback refresh) async {
+    if (widget.onAddCustomTag == null) return;
+    final created = await widget.onAddCustomTag!();
+    if (!mounted) return;
+    if (created != null && created.trim().isNotEmpty) {
+      final clean = created.trim();
+      final exists = _selectedVisualTags.any(
+        (e) => e.toLowerCase() == clean.toLowerCase(),
+      );
+      if (!exists) {
+        _selectedVisualTags.add(clean);
+      }
+      setState(() {});
+      refresh();
+    }
+  }
+
+  String _tagsSummaryLabel() {
+    final effective = _effectiveSelectedTags;
+    if (effective.length == 1) {
+      return 'Tags · ${effective.first}';
+    }
+    return 'Tags · ${effective.first} +${effective.length - 1}';
+  }
 
   @override
   void dispose() {
@@ -138,166 +183,639 @@ class _MessagesSectionTabViewState extends State<MessagesSectionTabView> {
   }
 
   Future<void> _openDeviceSelectorSheet(BuildContext context) async {
+    String peerQuery = '';
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) {
-        final c = OfflineSosTheme.colorsOf(ctx);
-        final peers = widget.connectedPeers.entries.toList();
-        final allMeshSelected = widget.selectedTargetPeerId == null;
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          final peers = widget.connectedPeers.entries.toList();
+          final q = peerQuery.trim().toLowerCase();
+          final filteredPeers = q.isEmpty
+              ? peers
+              : peers
+                    .where(
+                      (p) =>
+                          p.value.toLowerCase().contains(q) ||
+                          p.key.toLowerCase().contains(q),
+                    )
+                    .toList();
+          final allMeshSelected = widget.selectedTargetPeerId == null;
 
-        return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 6, 18, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.devices_rounded, size: 20, color: c.info),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Select Chat Target',
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              6,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 24,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.devices_rounded, size: 20, color: c.info),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Select Chat Target',
+                        style: TextStyle(
+                          fontSize: 17 * widget.scale,
+                          fontWeight: FontWeight.w800,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.solidTint(
+                          peers.isNotEmpty ? c.success : c.textMuted,
+                          0.15,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${peers.length} online',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: peers.isNotEmpty ? c.success : c.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                _DeviceTargetTile(
+                  avatarColor: c.info,
+                  icon: Icons.wifi_tethering_rounded,
+                  title: 'All Mesh Peers',
+                  subtitle: 'Broadcast to all connected devices',
+                  selected: allMeshSelected,
+                  online: true,
+                  onTap: () {
+                    widget.onSelectDirectPeer?.call(null);
+                    setState(() => _filterPeerThread = false);
+                    Navigator.pop(ctx);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      'CONNECTED DEVICES (${peers.length})',
                       style: TextStyle(
-                        fontSize: 17 * widget.scale,
+                        fontSize: 11,
                         fontWeight: FontWeight.w800,
-                        color: c.textPrimary,
+                        letterSpacing: 0.6,
+                        color: c.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+                if (peers.length > 3) ...[
+                  const SizedBox(height: 8),
+                  TextField(
+                    onChanged: (v) => setSheet(() => peerQuery = v),
+                    decoration: InputDecoration(
+                      hintText: 'Search device name…',
+                      isDense: true,
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: c.textMuted,
+                      ),
+                      filled: true,
+                      fillColor: c.surfaceInput,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide(color: c.borderSubtle),
                       ),
                     ),
                   ),
+                ],
+                const SizedBox(height: 8),
+                if (peers.isEmpty)
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
+                    padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: c.solidTint(
-                        peers.isNotEmpty ? c.success : c.textMuted,
-                        0.15,
-                      ),
-                      borderRadius: BorderRadius.circular(10),
+                      color: c.surfaceSecondary,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: c.borderSubtle),
                     ),
-                    child: Text(
-                      '${peers.length} online',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: peers.isNotEmpty ? c.success : c.textMuted,
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.smartphone_outlined,
+                          size: 28,
+                          color: c.textMuted,
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'No devices connected right now',
+                          style: TextStyle(
+                            fontSize: 13 * widget.scale,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        if (widget.onRescanMesh != null) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              widget.onRescanMesh!();
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text('Rescan Mesh'),
+                          ),
+                        ],
+                      ],
+                    ),
+                  )
+                else if (filteredPeers.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Center(
+                      child: Text(
+                        'No device matches "$peerQuery"',
+                        style: TextStyle(fontSize: 12.5, color: c.textMuted),
+                      ),
+                    ),
+                  )
+                else
+                  ...filteredPeers.map((entry) {
+                    final deviceStyle = MeshSenderColorCatalog.forSender(
+                      entry.value,
+                    );
+                    final isSel = widget.selectedTargetPeerId == entry.key;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _DeviceTargetTile(
+                        avatarColor: deviceStyle.accent,
+                        icon: Icons.smartphone_rounded,
+                        title: entry.value,
+                        subtitle: 'Direct private chat · ID ${entry.key}',
+                        selected: isSel,
+                        online: true,
+                        onTap: () {
+                          widget.onSelectDirectPeer?.call(entry.key);
+                          Navigator.pop(ctx);
+                        },
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openMultiTagPickerDialog(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          final tagOptions = widget.availableTags.isNotEmpty
+              ? widget.availableTags
+              : [widget.tagFor(_effectiveSelectedTags.first)];
+
+          return Dialog(
+            backgroundColor: c.surface,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: c.border),
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.solidTint(c.info, 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: c.solidBorder(c.info, 0.42)),
+                        ),
+                        child: Icon(
+                          Icons.bookmarks_rounded,
+                          size: 18,
+                          color: c.info,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Chat Tags',
+                              style: TextStyle(
+                                fontSize: 16 * widget.scale,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '${_effectiveSelectedTags.length} selected · Display only',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: c.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close_rounded, color: c.textMuted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  _MultiTagSelectorPanel(
+                    tags: tagOptions,
+                    selectedTags: _selectedVisualTags,
+                    onToggleTag: (name) {
+                      setState(() => _toggleVisualTag(name));
+                      setDialog(() {});
+                    },
+                    onClear: () {
+                      setState(() => _selectedVisualTags.clear());
+                      setDialog(() {});
+                    },
+                    onCreateCustomTag: widget.onAddCustomTag == null
+                        ? null
+                        : () => _handleAddCustomTag(() => setDialog(() {})),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 44,
+                    child: ElevatedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: c.accent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      child: const Text(
+                        'Done',
+                        style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
-              _DeviceTargetTile(
-                avatarColor: c.info,
-                icon: Icons.cell_tower_rounded,
-                title: 'All Mesh Peers',
-                subtitle: 'Public broadcast across nearby nodes',
-                selected: allMeshSelected,
-                online: true,
-                onTap: () {
-                  widget.onSelectDirectPeer?.call(null);
-                  setState(() => _filterPeerThread = false);
-                  Navigator.pop(ctx);
-                },
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'CONNECTED DEVICES',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.6,
-                  color: c.textMuted,
-                ),
-              ),
-              const SizedBox(height: 8),
-              if (peers.isEmpty)
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: c.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: c.borderSubtle),
-                  ),
-                  child: Column(
-                    children: [
-                      Icon(
-                        Icons.sensors_off_rounded,
-                        size: 26,
-                        color: c.textMuted,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'No devices connected right now',
-                        style: TextStyle(
-                          fontSize: 13 * widget.scale,
-                          fontWeight: FontWeight.w700,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                      if (widget.onRescanMesh != null) ...[
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            widget.onRescanMesh!();
-                          },
-                          icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: const Text('Rescan Mesh'),
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              else
-                ...peers.map((entry) {
-                  final deviceStyle = MeshSenderColorCatalog.forSender(
-                    entry.value,
-                  );
-                  final isSel = widget.selectedTargetPeerId == entry.key;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _DeviceTargetTile(
-                      avatarColor: deviceStyle.accent,
-                      icon: Icons.smartphone_rounded,
-                      title: entry.value,
-                      subtitle: 'Direct private chat · ID ${entry.key}',
-                      selected: isSel,
-                      online: true,
-                      onTap: () {
-                        widget.onSelectDirectPeer?.call(entry.key);
-                        Navigator.pop(ctx);
-                      },
-                    ),
-                  );
-                }),
-            ],
-          ),
-        );
-      },
+            ),
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _submitDirectChat() async {
-    final text = _chatCtrl.text.trim();
-    if (text.isEmpty || _sendingChat || widget.onSendDirectChat == null) {
-      return;
-    }
-    setState(() => _sendingChat = true);
-    try {
-      await widget.onSendDirectChat!(
-        text,
-        peerId: widget.selectedTargetPeerId,
-        attachLocation: _attachLocation,
-      );
-      _chatCtrl.clear();
-    } finally {
-      if (mounted) setState(() => _sendingChat = false);
-    }
+  Future<void> _openComposeDialog(BuildContext context) async {
+    if (widget.onSendDirectChat == null) return;
+    bool showTagPicker = false;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialog) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          final selectedPeerName = widget.selectedTargetPeerId == null
+              ? null
+              : widget.connectedPeers[widget.selectedTargetPeerId];
+          final targetAccent = selectedPeerName == null
+              ? c.info
+              : MeshSenderColorCatalog.forSender(selectedPeerName).accent;
+          final effectiveTags = _effectiveSelectedTags;
+          final primaryTag = widget.tagFor(effectiveTags.first);
+          final tagColor = c.readableTagColor(primaryTag.color);
+          final tagOptions = widget.availableTags.isNotEmpty
+              ? widget.availableTags
+              : [primaryTag];
+
+          return Dialog(
+            backgroundColor: c.surface,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 24,
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+              side: BorderSide(color: c.border),
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.solidTint(targetAccent, 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: c.solidBorder(targetAccent, 0.45),
+                          ),
+                        ),
+                        child: Icon(
+                          selectedPeerName == null
+                              ? Icons.wifi_tethering_rounded
+                              : Icons.smartphone_rounded,
+                          size: 18,
+                          color: targetAccent,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              selectedPeerName ?? 'Broadcast Chat',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 16 * widget.scale,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              selectedPeerName == null
+                                  ? 'All Mesh · Sent to Chat'
+                                  : 'Direct Private · Sent to Chat',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: targetAccent,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: Icon(Icons.close_rounded, color: c.textMuted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () =>
+                              setDialog(() => showTagPicker = !showTagPicker),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.solidTint(tagColor, 0.15),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: showTagPicker
+                                    ? tagColor
+                                    : c.solidBorder(tagColor, 0.45),
+                                width: showTagPicker ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(primaryTag.icon, size: 16, color: tagColor),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _tagsSummaryLabel(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: tagColor,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  showTagPicker
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                  size: 16,
+                                  color: tagColor,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            setState(() => _attachLocation = !_attachLocation);
+                            setDialog(() {});
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _attachLocation
+                                  ? c.solidTint(c.success, 0.16)
+                                  : c.surfaceSecondary,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: _attachLocation
+                                    ? c.success
+                                    : c.borderSubtle,
+                                width: _attachLocation ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  _attachLocation
+                                      ? Icons.location_on_rounded
+                                      : Icons.add_location_alt_outlined,
+                                  size: 16,
+                                  color: _attachLocation
+                                      ? c.success
+                                      : c.textSecondary,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _attachLocation ? 'GPS On' : 'GPS',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: _attachLocation
+                                        ? c.success
+                                        : c.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showTagPicker) ...[
+                    const SizedBox(height: 10),
+                    _MultiTagSelectorPanel(
+                      tags: tagOptions,
+                      selectedTags: _selectedVisualTags,
+                      onToggleTag: (name) {
+                        setState(() => _toggleVisualTag(name));
+                        setDialog(() {});
+                      },
+                      onClear: () {
+                        setState(() => _selectedVisualTags.clear());
+                        setDialog(() {});
+                      },
+                      onCreateCustomTag: widget.onAddCustomTag == null
+                          ? null
+                          : () => _handleAddCustomTag(() => setDialog(() {})),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _chatCtrl,
+                    minLines: 5,
+                    maxLines: 9,
+                    autofocus: true,
+                    onChanged: (_) => setDialog(() {}),
+                    decoration: InputDecoration(
+                      hintText: 'Enter message…',
+                      alignLabelWithHint: true,
+                      filled: true,
+                      fillColor: c.surfaceInput,
+                      contentPadding: const EdgeInsets.all(14),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: c.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: c.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide(color: targetAccent, width: 1.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      onPressed: _sendingChat || _chatCtrl.text.trim().isEmpty
+                          ? null
+                          : () async {
+                              final msgText = _chatCtrl.text.trim();
+                              if (msgText.isEmpty) return;
+                              setDialog(() => _sendingChat = true);
+                              setState(() => _sendingChat = true);
+                              try {
+                                await widget.onSendDirectChat!(
+                                  msgText,
+                                  peerId: widget.selectedTargetPeerId,
+                                  attachLocation: _attachLocation,
+                                  categories: List<String>.from(
+                                    _effectiveSelectedTags,
+                                  ),
+                                );
+                                _chatCtrl.clear();
+                                if (ctx.mounted) Navigator.pop(ctx);
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _sendingChat = false);
+                                }
+                              }
+                            },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: targetAccent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: _sendingChat
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              selectedPeerName == null
+                                  ? Icons.send_rounded
+                                  : Icons.lock_rounded,
+                              size: 18,
+                            ),
+                      label: const Text(
+                        'SEND',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.7,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted) setState(() {});
   }
 
   @override
@@ -325,14 +843,14 @@ class _MessagesSectionTabViewState extends State<MessagesSectionTabView> {
         if (!involvesPeer) return false;
       }
       if (widget.selectedFilterTags.isNotEmpty &&
-          !widget.selectedFilterTags.contains(m.category)) {
+          !m.allTags.any(widget.selectedFilterTags.contains)) {
         return false;
       }
       if (query.isNotEmpty) {
         final matches =
             m.text.toLowerCase().contains(query) ||
             m.senderNode.toLowerCase().contains(query) ||
-            m.category.toLowerCase().contains(query);
+            m.allTags.any((t) => t.toLowerCase().contains(query));
         if (!matches) return false;
       }
       return true;
@@ -606,236 +1124,246 @@ class _MessagesSectionTabViewState extends State<MessagesSectionTabView> {
         ),
 
         if (isChatTab && widget.onSendDirectChat != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _RecipientDeviceButton(
-                        icon: Icons.wifi_tethering_rounded,
-                        label: 'All Mesh',
-                        accentColor: c.info,
-                        selected: selectedPeerName == null,
-                        onTap: () {
-                          widget.onSelectDirectPeer?.call(null);
-                          setState(() => _filterPeerThread = false);
-                        },
-                      ),
-                      for (final peer in widget.connectedPeers.entries) ...[
-                        const SizedBox(width: 10),
-                        _RecipientDeviceButton(
-                          icon: Icons.smartphone_rounded,
-                          label: peer.value,
-                          subLabel: 'Direct',
-                          accentColor: MeshSenderColorCatalog.forSender(
-                            peer.value,
-                          ).accent,
-                          onlineDot: true,
-                          selected: widget.selectedTargetPeerId == peer.key,
-                          onTap: () {
-                            final already =
-                                widget.selectedTargetPeerId == peer.key;
-                            widget.onSelectDirectPeer?.call(
-                              already ? null : peer.key,
-                            );
-                            if (already) {
-                              setState(() => _filterPeerThread = false);
-                            }
-                          },
-                        ),
-                      ],
-                      const SizedBox(width: 10),
-                      _InlineActionLabel(
-                        key: const ValueKey<String>(
-                          'direct_chat_target_button',
-                        ),
-                        icon: Icons.devices_rounded,
-                        trailingIcon: Icons.expand_more_rounded,
-                        label: 'Devices (${widget.connectedPeers.length})',
-                        color: selectedPeerName == null
-                            ? c.textSecondary
-                            : selectedPeerColor,
-                        highlighted: false,
-                        onTap: () => _openDeviceSelectorSheet(context),
-                      ),
-                    ],
+          _buildDirectChatDock(
+            context,
+            c: c,
+            s: s,
+            selectedPeerName: selectedPeerName,
+            selectedPeerColor: selectedPeerColor,
+            selfAccent: selfAccent,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDirectChatDock(
+    BuildContext context, {
+    required OfflineSosColors c,
+    required double s,
+    required String? selectedPeerName,
+    required Color selectedPeerColor,
+    required Color selfAccent,
+  }) {
+    final effectiveTags = _effectiveSelectedTags;
+    final primaryTag = widget.tagFor(effectiveTags.first);
+    final primaryTagColor = c.readableTagColor(primaryTag.color);
+    final isBroadcast = selectedPeerName == null;
+    final hasCustomTagSelection =
+        effectiveTags.length > 1 ||
+        effectiveTags.first.toLowerCase() != 'chat';
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: _DockSlotButton(
+                  icon: Icons.wifi_tethering_rounded,
+                  label: 'Broadcast',
+                  color: isBroadcast ? c.info : c.textSecondary,
+                  highlighted: isBroadcast,
+                  onTap: () {
+                    widget.onSelectDirectPeer?.call(null);
+                    setState(() => _filterPeerThread = false);
+                  },
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 3,
+                child: _DockSlotButton(
+                  key: const ValueKey<String>('direct_chat_target_button'),
+                  icon: Icons.devices_rounded,
+                  trailingIcon: Icons.expand_more_rounded,
+                  label: 'Devices (${widget.connectedPeers.length})',
+                  color: isBroadcast ? c.textPrimary : selectedPeerColor,
+                  highlighted: !isBroadcast,
+                  bordered: true,
+                  onTap: () => _openDeviceSelectorSheet(context),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 4,
+                child: _SelectedPeerSlot(
+                  peerName: selectedPeerName,
+                  peerColor: selectedPeerColor,
+                  onTap: () => _openDeviceSelectorSheet(context),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: _DockSlotButton(
+                  key: const ValueKey<String>('direct_chat_tags_button'),
+                  icon: primaryTag.icon,
+                  trailingIcon: Icons.expand_more_rounded,
+                  label: _tagsSummaryLabel(),
+                  color: primaryTagColor,
+                  highlighted: true,
+                  onTap: () => _openMultiTagPickerDialog(context),
+                ),
+              ),
+              if (!isBroadcast) ...[
+                const SizedBox(width: 6),
+                Expanded(
+                  flex: 3,
+                  child: _DockSlotButton(
+                    icon: _filterPeerThread
+                        ? Icons.filter_alt_rounded
+                        : Icons.filter_alt_outlined,
+                    label: 'Thread',
+                    color: _filterPeerThread
+                        ? selectedPeerColor
+                        : c.textSecondary,
+                    highlighted: _filterPeerThread,
+                    bordered: true,
+                    onTap: () => setState(
+                      () => _filterPeerThread = !_filterPeerThread,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 6),
-                Row(
+              ],
+              const SizedBox(width: 6),
+              Expanded(
+                flex: 3,
+                child: Semantics(
+                  label: _attachLocation
+                      ? 'GPS attached (tap to disable)'
+                      : 'Attach GPS coordinates',
+                  button: true,
+                  child: _DockSlotButton(
+                    icon: _attachLocation
+                        ? Icons.location_on_rounded
+                        : Icons.add_location_alt_outlined,
+                    label: _attachLocation ? 'GPS On' : 'GPS',
+                    color: _attachLocation ? c.success : c.textSecondary,
+                    highlighted: _attachLocation,
+                    bordered: true,
+                    onTap: () => setState(
+                      () => _attachLocation = !_attachLocation,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Material(
+            color: c.surfaceSecondary,
+            borderRadius: BorderRadius.circular(22),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey<String>('direct_chat_compose_trigger'),
+              onTap: () => _openComposeDialog(context),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(14, 9, 8, 9),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: isBroadcast ? c.borderSubtle : selectedPeerColor,
+                    width: isBroadcast ? 1 : 1.4,
+                  ),
+                ),
+                child: Row(
                   children: [
                     Icon(
-                      selectedPeerName == null
-                          ? Icons.public_rounded
-                          : Icons.lock_rounded,
-                      size: 13.5,
-                      color: selectedPeerName == null
-                          ? c.info
-                          : selectedPeerColor,
+                      Icons.edit_note_rounded,
+                      size: 19,
+                      color: isBroadcast ? c.textMuted : selectedPeerColor,
                     ),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        selectedPeerName == null
-                            ? 'Broadcast · All Mesh'
-                            : 'Private · $selectedPeerName',
+                        _chatCtrl.text.trim().isNotEmpty
+                            ? _chatCtrl.text.trim()
+                            : 'Enter message…',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11 * s,
-                          fontWeight: FontWeight.w700,
-                          color: selectedPeerName == null
-                              ? c.info
-                              : selectedPeerColor,
+                          fontSize: 13.5 * s,
+                          fontWeight: FontWeight.w500,
+                          color: _chatCtrl.text.trim().isNotEmpty
+                              ? c.textPrimary
+                              : c.textMuted,
                         ),
                       ),
                     ),
-                    if (selectedPeerName != null) ...[
-                      _InlineActionLabel(
-                        icon: _filterPeerThread
-                            ? Icons.filter_alt_rounded
-                            : Icons.filter_alt_outlined,
-                        label: 'Thread',
-                        color: _filterPeerThread
-                            ? selectedPeerColor
-                            : c.textSecondary,
-                        highlighted: _filterPeerThread,
-                        onTap: () => setState(
-                          () => _filterPeerThread = !_filterPeerThread,
+                    if (hasCustomTagSelection) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.solidTint(primaryTagColor, 0.16),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          effectiveTags.length > 1
+                              ? '${effectiveTags.first} +${effectiveTags.length - 1}'
+                              : effectiveTags.first,
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: primaryTagColor,
+                          ),
                         ),
                       ),
-                      const SizedBox(width: 8),
                     ],
-                    Semantics(
-                      label: _attachLocation
-                          ? 'GPS attached (tap to disable)'
-                          : 'Attach GPS coordinates',
-                      button: true,
-                      child: _InlineActionLabel(
-                        icon: _attachLocation
-                            ? Icons.location_on_rounded
-                            : Icons.add_location_alt_outlined,
-                        label: _attachLocation ? 'GPS On' : 'GPS',
-                        color: _attachLocation ? c.success : c.textSecondary,
-                        highlighted: _attachLocation,
-                        onTap: () => setState(
-                          () => _attachLocation = !_attachLocation,
-                        ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isBroadcast ? selfAccent : selectedPeerColor,
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            isBroadcast
+                                ? Icons.send_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          const Text(
+                            'Send',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(14, 3, 5, 3),
-                  decoration: BoxDecoration(
-                    color: c.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(
-                      color: selectedPeerName == null
-                          ? c.borderSubtle
-                          : selectedPeerColor,
-                      width: selectedPeerName == null ? 1 : 1.4,
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 10, right: 8),
-                        child: Icon(
-                          selectedPeerName == null
-                              ? Icons.chat_bubble_outline_rounded
-                              : Icons.smartphone_rounded,
-                          size: 18,
-                          color: selectedPeerName == null
-                              ? c.textMuted
-                              : selectedPeerColor,
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _chatCtrl,
-                          minLines: 1,
-                          maxLines: 4,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _submitDirectChat(),
-                          decoration: InputDecoration(
-                            hintText: selectedPeerName == null
-                                ? 'Broadcast message to mesh…'
-                                : 'Message $selectedPeerName privately…',
-                            hintStyle: TextStyle(
-                              fontSize: 13.5 * s,
-                              color: c.textMuted,
-                            ),
-                            isDense: true,
-                            border: InputBorder.none,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 2,
-                              vertical: 10,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Material(
-                        color: selectedPeerName == null
-                            ? selfAccent
-                            : selectedPeerColor,
-                        borderRadius: BorderRadius.circular(22),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: _sendingChat ? null : _submitDirectChat,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 13,
-                              vertical: 9,
-                            ),
-                            child: _sendingChat
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        selectedPeerName == null
-                                            ? Icons.send_rounded
-                                            : Icons.lock_outline_rounded,
-                                        color: Colors.white,
-                                        size: 15,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      const Text(
-                                        'Send',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1041,14 +1569,16 @@ class _SubTabPill extends StatelessWidget {
               ),
               const SizedBox(width: 6),
               Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w800,
-                    color: selected ? Colors.white : c.textSecondary,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? Colors.white : c.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -1114,158 +1644,381 @@ class _CompactSquareAction extends StatelessWidget {
   }
 }
 
-class _RecipientDeviceButton extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String? subLabel;
-  final Color accentColor;
-  final bool onlineDot;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _RecipientDeviceButton({
-    required this.icon,
-    required this.label,
-    this.subLabel,
-    required this.accentColor,
-    this.onlineDot = false,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final c = OfflineSosTheme.colorsOf(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? accentColor
-                        : c.solidTint(accentColor, 0.16),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 15,
-                    color: selected ? Colors.white : accentColor,
-                  ),
-                ),
-                if (onlineDot)
-                  Positioned(
-                    right: -1,
-                    bottom: -1,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: c.success,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: c.scaffold, width: 1.4),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(width: 7),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 112),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                      color: selected ? accentColor : c.textPrimary,
-                    ),
-                  ),
-                ),
-                if (subLabel != null && selected)
-                  Text(
-                    subLabel!,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      color: accentColor,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InlineActionLabel extends StatelessWidget {
+class _DockSlotButton extends StatelessWidget {
   final IconData icon;
   final IconData? trailingIcon;
   final String label;
   final Color color;
   final bool highlighted;
+  final bool bordered;
   final VoidCallback onTap;
 
-  const _InlineActionLabel({
+  const _DockSlotButton({
     super.key,
     required this.icon,
     this.trailingIcon,
     required this.label,
     required this.color,
     required this.highlighted,
+    this.bordered = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
-    return InkWell(
+    return Material(
+      color: highlighted ? c.solidTint(color, 0.16) : c.surfaceSecondary,
       borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: highlighted ? 8 : 4,
-          vertical: 3,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: highlighted
+                  ? c.solidBorder(color, 0.55)
+                  : (bordered ? c.borderSubtle : Colors.transparent),
+              width: highlighted ? 1.2 : 1,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 5),
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+              if (trailingIcon != null) ...[
+                const SizedBox(width: 2),
+                Icon(trailingIcon, size: 15, color: color),
+              ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+}
+
+class _SelectedPeerSlot extends StatelessWidget {
+  final String? peerName;
+  final Color peerColor;
+  final VoidCallback onTap;
+
+  const _SelectedPeerSlot({
+    required this.peerName,
+    required this.peerColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    final hasPeer = peerName != null;
+    return Material(
+      color: hasPeer ? c.solidTint(peerColor, 0.14) : c.surfaceSecondary,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: hasPeer ? c.solidBorder(peerColor, 0.5) : c.borderSubtle,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (hasPeer) ...[
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: peerColor,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.smartphone_rounded,
+                        size: 12,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: Container(
+                        width: 6.5,
+                        height: 6.5,
+                        decoration: BoxDecoration(
+                          color: c.success,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: c.surface, width: 1.1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    peerName!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: peerColor,
+                    ),
+                  ),
+                ),
+              ] else ...[
+                Icon(
+                  Icons.smartphone_outlined,
+                  size: 15,
+                  color: c.textMuted,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'All Mesh',
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textMuted,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MultiTagSelectorPanel extends StatelessWidget {
+  final List<MeshTagItem> tags;
+  final List<String> selectedTags;
+  final ValueChanged<String> onToggleTag;
+  final VoidCallback onClear;
+  final VoidCallback? onCreateCustomTag;
+
+  const _MultiTagSelectorPanel({
+    required this.tags,
+    required this.selectedTags,
+    required this.onToggleTag,
+    required this.onClear,
+    this.onCreateCustomTag,
+  });
+
+  bool _isSelected(String name) =>
+      selectedTags.any((e) => e.toLowerCase() == name.toLowerCase());
+
+  Widget _buildTagChip(
+    BuildContext context,
+    OfflineSosColors c,
+    MeshTagItem tag,
+  ) {
+    final tCol = c.readableTagColor(tag.color);
+    final sel = _isSelected(tag.name);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => onToggleTag(tag.name),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
         decoration: BoxDecoration(
-          color: highlighted ? c.solidTint(color, 0.16) : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
+          color: c.solidTint(tCol, sel ? 0.22 : 0.1),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: sel ? tCol : c.solidBorder(tCol, 0.35),
+            width: sel ? 1.5 : 1,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: color),
+            Icon(tag.icon, size: 13, color: tCol),
             const SizedBox(width: 4),
             Text(
-              label,
+              tag.name,
               style: TextStyle(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w700,
-                color: color,
+                color: tCol,
               ),
             ),
-            if (trailingIcon != null) ...[
-              const SizedBox(width: 1),
-              Icon(trailingIcon, size: 14, color: color),
+            if (sel) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.check_rounded, size: 13, color: tCol),
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = OfflineSosTheme.colorsOf(context);
+    final builtInTags = tags.where((t) => !t.isCustom).toList();
+    final customTags = tags.where((t) => t.isCustom).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: c.surfaceSecondary,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Select multiple tags · Display only (stays in Chat)',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.textMuted,
+                  ),
+                ),
+              ),
+              if (selectedTags.isNotEmpty)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onClear,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      'Clear',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: c.info,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (builtInTags.isNotEmpty) ...[
+            const SizedBox(height: 9),
+            Text(
+              'BUILT-IN TAGS',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: c.textMuted,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: builtInTags
+                  .map((tag) => _buildTagChip(context, c, tag))
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 11),
+          Row(
+            children: [
+              Text(
+                'CUSTOM TAGS',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.6,
+                  color: c.textMuted,
+                ),
+              ),
+              const Spacer(),
+              if (onCreateCustomTag != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onCreateCustomTag,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.solidTint(c.accent, 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: c.solidBorder(c.accent, 0.42)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_rounded, size: 12, color: c.accent),
+                        const SizedBox(width: 3),
+                        Text(
+                          'New',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: c.accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (customTags.isEmpty)
+            Text(
+              'No custom tags yet',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: c.textMuted,
+              ),
+            )
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: customTags
+                  .map((tag) => _buildTagChip(context, c, tag))
+                  .toList(),
+            ),
+        ],
       ),
     );
   }

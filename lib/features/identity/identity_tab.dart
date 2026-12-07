@@ -32,6 +32,8 @@ class IdentityTabView extends StatefulWidget {
   final int? avatarIndex;
   final ValueChanged<int>? onChangeAvatar;
   final VoidCallback onSetOrChangePin;
+  final int pinLockDurationSeconds;
+  final Future<void> Function(int seconds)? onChangePinLockDuration;
   final Future<bool> Function() onVerifyPin;
   final VoidCallback onRemovePin;
   final VoidCallback onForgotPin;
@@ -67,6 +69,8 @@ class IdentityTabView extends StatefulWidget {
     this.avatarIndex,
     this.onChangeAvatar,
     required this.onSetOrChangePin,
+    this.pinLockDurationSeconds = 60,
+    this.onChangePinLockDuration,
     required this.onVerifyPin,
     required this.onRemovePin,
     required this.onForgotPin,
@@ -165,6 +169,125 @@ class _IdentityTabViewState extends State<IdentityTabView> {
     );
   }
 
+  String _formatDurationLabel(int seconds) {
+    if (seconds < 60) return '$seconds sec';
+    final mins = seconds ~/ 60;
+    final rem = seconds % 60;
+    if (rem == 0) return '$mins min';
+    return '$mins min ${rem}s';
+  }
+
+  Future<void> _openLockoutDurationDialog(BuildContext context) async {
+    const presets = [30, 60, 300, 900, 1800];
+    final customCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final c = OfflineSosTheme.colorsOf(ctx);
+        return Dialog(
+          backgroundColor: c.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: BorderSide(color: c.border),
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Wrong PIN Lockout Time',
+                  style: TextStyle(
+                    fontSize: 16 * widget.scale,
+                    fontWeight: FontWeight.w800,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'After 5 wrong PIN attempts, lock PIN checks for:',
+                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                for (final sec in presets) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 7),
+                    child: Material(
+                      color: widget.pinLockDurationSeconds == sec
+                          ? c.solidTint(c.info, 0.16)
+                          : c.surfaceSecondary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: widget.pinLockDurationSeconds == sec
+                              ? c.info
+                              : c.borderSubtle,
+                        ),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: ListTile(
+                        dense: true,
+                        onTap: () async {
+                          Navigator.pop(ctx);
+                          await widget.onChangePinLockDuration?.call(sec);
+                        },
+                        title: Text(
+                          _formatDurationLabel(sec),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        trailing: widget.pinLockDurationSeconds == sec
+                            ? Icon(Icons.check_circle_rounded, color: c.info)
+                            : null,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: customCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'Custom minutes (1–60)',
+                          filled: true,
+                          fillColor: c.surfaceInput,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () async {
+                        final mins = int.tryParse(customCtrl.text.trim());
+                        if (mins == null || mins < 1 || mins > 60) return;
+                        Navigator.pop(ctx);
+                        await widget.onChangePinLockDuration?.call(mins * 60);
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: c.infoButton,
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('Set'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _openPinOptionsSheet(BuildContext context) async {
     await showModalBottomSheet<void>(
       context: context,
@@ -195,6 +318,18 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onSetOrChangePin();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.timer_outlined, color: c.warning),
+                title: const Text('Wrong PIN Lockout'),
+                subtitle: Text(
+                  'Max 5 attempts · Lock ${_formatDurationLabel(widget.pinLockDurationSeconds)}',
+                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openLockoutDurationDialog(context);
                 },
               ),
               ListTile(
@@ -793,36 +928,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                 ),
               ),
               Divider(height: 1, color: c.borderSubtle),
-              if (_hideSensitive)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.lock_outline_rounded, size: 16, color: c.warning),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Guardian details require PIN',
-                          style: TextStyle(
-                            fontSize: 12 * s,
-                            color: c.textSecondary,
-                          ),
-                        ),
-                      ),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: _revealProtectedWithPin,
-                        child: const Text('View (PIN)'),
-                      ),
-                    ],
-                  ),
-                )
-              else if (!hasGuardian)
+              if (!hasGuardian)
                 Padding(
                   padding: const EdgeInsets.all(15),
                   child: Text(
@@ -864,7 +970,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                         hasGuardian ? 'Edit Guardian' : 'Add Guardian',
                       ),
                     ),
-                    if (!_hideSensitive && hasGuardian)
+                    if (hasGuardian)
                       TextButton.icon(
                         onPressed: widget.onClearGuardian,
                         style: TextButton.styleFrom(
