@@ -257,7 +257,6 @@ class _MessagesSectionTabViewState extends State<MessagesSectionTabView> {
                   avatarColor: c.info,
                   icon: Icons.wifi_tethering_rounded,
                   title: 'All Mesh Peers',
-                  subtitle: 'Broadcast to all connected devices',
                   selected: allMeshSelected,
                   online: true,
                   onTap: () {
@@ -1424,7 +1423,7 @@ class _DeviceTargetTile extends StatelessWidget {
   final Color avatarColor;
   final IconData icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final bool selected;
   final bool online;
   final VoidCallback onTap;
@@ -1433,7 +1432,7 @@ class _DeviceTargetTile extends StatelessWidget {
     required this.avatarColor,
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.selected,
     required this.online,
     required this.onTap,
@@ -1442,6 +1441,7 @@ class _DeviceTargetTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
+    final subtitle = this.subtitle;
     return Material(
       color: selected
           ? c.solidTint(avatarColor, 0.15)
@@ -1505,12 +1505,13 @@ class _DeviceTargetTile extends StatelessWidget {
                         color: c.textPrimary,
                       ),
                     ),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: c.textMuted),
-                    ),
+                    if (subtitle != null && subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: c.textMuted),
+                      ),
                   ],
                 ),
               ),

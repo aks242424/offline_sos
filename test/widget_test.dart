@@ -359,10 +359,17 @@ void main() {
       // Settings Preferences List + Search + Mesh Diagnostics Screen
       await tester.tap(find.byKey(const ValueKey<String>('nav_tab_settings')));
       await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Your privacy and background settings'), findsOneWidget);
+      await tester.tap(find.text('Got it'));
+      await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
       expect(find.text('Preferences'), findsOneWidget);
       expect(find.text('Appearance'), findsOneWidget);
       expect(find.text('Run in Background'), findsOneWidget);
+      expect(
+        find.text('Off by default; enable to keep mesh active in background'),
+        findsNothing,
+      );
       await tester.scrollUntilVisible(
         find.text('Mesh Diagnostics'),
         220,
@@ -565,6 +572,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Select Chat Target'), findsOneWidget);
     expect(find.text('All Mesh Peers'), findsOneWidget);
+    expect(find.text('Broadcast to all connected devices'), findsNothing);
     expect(find.text('CONNECTED DEVICES (0)'), findsOneWidget);
     Navigator.of(tester.element(find.text('Select Chat Target'))).pop();
     await tester.pump(const Duration(milliseconds: 350));
@@ -617,6 +625,13 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('nav_tab_settings')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
+    if (find
+        .text('Your privacy and background settings')
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.text('Got it'));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
     expect(find.text('Mesh Configuration'), findsNothing);
     expect(find.text('Privacy & About'), findsNothing);
     expect(find.text('Text Size'), findsOneWidget);
@@ -674,6 +689,13 @@ void main() {
     expect(find.text('Bluetooth'), findsOneWidget);
     expect(find.text('Bluetooth Advertise'), findsNothing);
     expect(find.text('Battery Exemption'), findsNothing);
+    final permissionIconColors = [
+      Icons.location_on_rounded,
+      Icons.bluetooth_connected_rounded,
+      Icons.wifi_rounded,
+      Icons.notifications_active_rounded,
+    ].map((icon) => tester.widget<Icon>(find.byIcon(icon)).color).toSet();
+    expect(permissionIconColors.length, 4);
     Navigator.of(tester.element(find.text('App Permissions'))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -836,6 +858,63 @@ void main() {
     expect(find.byType(MeshTopologyCanvas), findsOneWidget);
   });
 
+  testWidgets('MeshTopologyCanvas renders two connected peers without errors', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OfflineSosTheme.dark,
+        home: const Scaffold(
+          body: Center(
+            child: MeshTopologyCanvas(
+              localNodeName: 'CPH2249',
+              meshActive: true,
+              connectedPeerNames: ['SM-A042F', 'A0599P'],
+              discoveredCount: 2,
+              height: 164,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MeshTopologyCanvas), findsOneWidget);
+  });
+
+  testWidgets('MeshTopologyCanvas handles a large peer list without errors', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: OfflineSosTheme.dark,
+        home: const Scaffold(
+          body: Center(
+            child: MeshTopologyCanvas(
+              localNodeName: 'CPH2249',
+              meshActive: true,
+              connectedPeerNames: [
+                'SM-A042F',
+                'A0599P',
+                'FieldUnit-2',
+                'Rescue-3',
+                'Responder-4',
+                'Responder-5',
+                'Responder-6',
+                'Responder-7',
+              ],
+              discoveredCount: 8,
+              height: 164,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(tester.takeException(), isNull);
+    expect(find.byType(MeshTopologyCanvas), findsOneWidget);
+  });
+
   testWidgets('EmergencyTabView status tiles use distinct per-option and per-mode colors', (
     tester,
   ) async {
@@ -856,11 +935,18 @@ void main() {
       return material.color;
     }
 
+    var meshDiagnosticsOpened = 0;
+    var bluetoothSettingsOpened = 0;
+    var locationSettingsOpened = 0;
+
     Future<void> pumpMode({
       required bool meshActive,
       required Map<String, String> peers,
       required bool bt,
       required bool loc,
+      VoidCallback? onOpenDiagnostics,
+      VoidCallback? onOpenBluetoothSettings,
+      VoidCallback? onOpenLocationSettings,
     }) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -879,6 +965,9 @@ void main() {
               locationAllowed: loc,
               onSelectTag: (_) {},
               onOpenSlotPicker: (_) {},
+              onOpenDiagnostics: onOpenDiagnostics,
+              onOpenBluetoothSettings: onOpenBluetoothSettings,
+              onOpenLocationSettings: onOpenLocationSettings,
               onSend: () {},
             ),
           ),
@@ -892,6 +981,9 @@ void main() {
       peers: const {'p1': 'SM-A042F'},
       bt: true,
       loc: true,
+      onOpenDiagnostics: () => meshDiagnosticsOpened++,
+      onOpenBluetoothSettings: () => bluetoothSettingsOpened++,
+      onOpenLocationSettings: () => locationSettingsOpened++,
     );
     expect(find.text('Connected'), findsOneWidget);
     expect(find.text('1 Peer'), findsOneWidget);
@@ -900,6 +992,17 @@ void main() {
     final btOn = tileFill('status_tile_bluetooth');
     final locOn = tileFill('status_tile_location');
     expect({meshConnected, btOn, locOn}.length, 3);
+
+    await tester.tap(find.byKey(const ValueKey<String>('status_tile_mesh')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('status_tile_bluetooth')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('status_tile_location')),
+    );
+    expect(meshDiagnosticsOpened, 1);
+    expect(bluetoothSettingsOpened, 1);
+    expect(locationSettingsOpened, 1);
 
     await pumpMode(
       meshActive: true,

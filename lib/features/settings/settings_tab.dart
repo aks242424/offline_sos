@@ -10,6 +10,7 @@ class MeshPermissionItem {
   final String description;
   final bool granted;
   final IconData icon;
+  final Color color;
 
   const MeshPermissionItem({
     required this.id,
@@ -17,6 +18,7 @@ class MeshPermissionItem {
     required this.description,
     required this.granted,
     required this.icon,
+    required this.color,
   });
 }
 
@@ -138,25 +140,21 @@ class _SettingsTabViewState extends State<SettingsTabView> {
       (
         id: 'both',
         title: 'Alerts + Messages',
-        desc: 'Notify on every incoming alert and chat',
         icon: Icons.notifications_active_rounded,
       ),
       (
         id: 'alerts',
         title: 'Only Alerts',
-        desc: 'Ring only on emergency SOS alerts',
         icon: Icons.warning_amber_rounded,
       ),
       (
         id: 'messages',
         title: 'Only Messages',
-        desc: 'Notify on chat packets only',
         icon: Icons.forum_rounded,
       ),
       (
         id: 'off',
         title: 'Muted (PIN)',
-        desc: 'Silent background logging only',
         icon: Icons.notifications_off_rounded,
       ),
     ];
@@ -169,7 +167,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
           icon: Icons.notifications_rounded,
           iconColor: c.accent,
           title: 'Notifications',
-          subtitle: 'Choose when alerts ring or buzz',
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: options.map((o) {
@@ -202,10 +199,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                         fontSize: 13.5,
                         color: c.textPrimary,
                       ),
-                    ),
-                    subtitle: Text(
-                      o.desc,
-                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                     ),
                     trailing: sel
                         ? Icon(Icons.check_circle_rounded, color: c.accent)
@@ -342,7 +335,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
             icon: Icons.calendar_month_rounded,
             iconColor: c.info,
             title: 'Date, Time & Location',
-            subtitle: 'Tap each option to select its display format',
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -574,11 +566,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                     }
                   },
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  'Sender and receiver display every message using their own saved formats automatically.',
-                  style: TextStyle(fontSize: 11, color: c.textMuted),
-                ),
                 const SizedBox(height: 14),
                 ElevatedButton.icon(
                   onPressed: () => Navigator.pop(ctx),
@@ -752,13 +739,13 @@ class _SettingsTabViewState extends State<SettingsTabView> {
       title: 'Select Text Size',
       currentValue: activePct,
       options: const [
-        (value: 50, title: '50%', sample: 'Compact small text'),
-        (value: 75, title: '75%', sample: 'Smaller text'),
-        (value: 100, title: '100%', sample: 'Default standard size'),
-        (value: 125, title: '125%', sample: 'Medium larger text'),
-        (value: 150, title: '150%', sample: 'Large readable text'),
-        (value: 175, title: '175%', sample: 'Extra large text'),
-        (value: 200, title: '200%', sample: 'Maximum text size'),
+        (value: 50, title: '50%', sample: ''),
+        (value: 75, title: '75%', sample: ''),
+        (value: 100, title: '100%', sample: ''),
+        (value: 125, title: '125%', sample: ''),
+        (value: 150, title: '150%', sample: ''),
+        (value: 175, title: '175%', sample: ''),
+        (value: 200, title: '200%', sample: ''),
       ],
     );
     if (picked != null) {
@@ -809,13 +796,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                                   fontSize: 16.5 * widget.scale,
                                   fontWeight: FontWeight.w800,
                                   color: c.textPrimary,
-                                ),
-                              ),
-                              Text(
-                                'Important tags alert automatically; custom tags require PIN to switch.',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: c.textMuted,
                                 ),
                               ),
                             ],
@@ -1319,7 +1299,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         icon: Icons.admin_panel_settings_outlined,
         iconColor: const Color(0xFF8B5CF6),
         title: 'Permissions',
-        subtitle: 'Allowed & unallowed permissions',
         valueText: 'Review',
         keywords: 'permissions bluetooth location nearby allowed denied wifi',
         onTap: () => _openPermissionsDialog(context),
@@ -1328,7 +1307,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         icon: Icons.battery_saver_rounded,
         iconColor: c.success,
         title: 'Battery Optimization',
-        subtitle: 'Open system settings for Unrestricted mode',
         valueText: 'Settings',
         keywords: 'battery power saver background unrestricted exemption',
         onTap: () => widget.onRequestBatteryOptimization?.call(),
@@ -1877,7 +1855,6 @@ class _PermissionStatusTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
-    final statusColor = item.granted ? c.success : c.warning;
     return Container(
       margin: const EdgeInsets.only(bottom: 7),
       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
@@ -1885,12 +1862,12 @@ class _PermissionStatusTile extends StatelessWidget {
         color: c.surfaceSecondary,
         borderRadius: BorderRadius.circular(13),
         border: Border.all(
-          color: c.solidBorder(statusColor, item.granted ? 0.32 : 0.48),
+          color: c.solidBorder(item.color, 0.38),
         ),
       ),
       child: Row(
         children: [
-          _ColoredIconTile(icon: item.icon, color: statusColor),
+          _ColoredIconTile(icon: item.icon, color: item.color),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -1935,8 +1912,8 @@ class _PermissionStatusTile extends StatelessWidget {
               onPressed: onAllow,
               style: FilledButton.styleFrom(
                 visualDensity: VisualDensity.compact,
-                backgroundColor: c.solidTint(c.warning, 0.2),
-                foregroundColor: c.warning,
+                backgroundColor: c.solidTint(item.color, 0.2),
+                foregroundColor: item.color,
               ),
               child: const Text(
                 'Allow',

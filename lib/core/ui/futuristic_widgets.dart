@@ -205,8 +205,7 @@ class CyberSectionHeader extends StatelessWidget {
   }
 }
 
-/// Live vector mesh topology visualizer showing the local node at the center,
-/// concentric signal rings, real connected peers, and peer-to-peer links.
+/// Compact live mesh visualizer centered on the local node and its peers.
 class MeshTopologyCanvas extends StatefulWidget {
   final String localNodeName;
   final bool meshActive;
@@ -359,33 +358,33 @@ class _MeshTopologyPainter extends CustomPainter {
       axisPaint,
     );
 
-    final displayPeers = peerNames.take(6).toList();
+    final visiblePeerCount = peerNames.length > 4 ? 3 : peerNames.length;
+    final displayPeers = peerNames.take(visiblePeerCount).toList();
+    final overflowCount = peerNames.length - visiblePeerCount;
+    final topologyNodeCount =
+        displayPeers.length + (overflowCount > 0 ? 1 : 0);
     final peerPositions = <Offset>[];
     final peerColors = _resolveDistinctPeerColors(displayPeers);
-    for (int i = 0; i < displayPeers.length; i++) {
-      final angle = (-math.pi / 2) + (2 * math.pi * i / displayPeers.length);
-      final orbit = displayPeers.length <= 2 ? maxRadius * 0.74 : maxRadius * 0.80;
+    for (int i = 0; i < topologyNodeCount; i++) {
+      final double angle;
+      if (peerNames.length == 2) {
+        angle = math.pi * i;
+      } else if (peerNames.length >= 3 && topologyNodeCount > 1) {
+        angle =
+            (-8 * math.pi / 9) +
+            (7 * math.pi / 9) * i / (topologyNodeCount - 1);
+      } else {
+        angle = -math.pi / 2;
+      }
+      final orbit = peerNames.length <= 2
+          ? maxRadius * 0.74
+          : maxRadius * 0.80;
       peerPositions.add(
         Offset(
           center.dx + math.cos(angle) * orbit,
           center.dy + math.sin(angle) * orbit,
         ),
       );
-    }
-
-    for (int i = 0; i < peerPositions.length; i++) {
-      final next = (i + 1) % peerPositions.length;
-      if (peerPositions.length > 2 || (peerPositions.length == 2 && i == 0)) {
-        final linkColor =
-            Color.lerp(peerColors[i], peerColors[next], 0.5) ?? colors.info;
-        canvas.drawLine(
-          peerPositions[i],
-          peerPositions[next],
-          Paint()
-            ..color = Color.lerp(colors.surface, linkColor, 0.38)!
-            ..strokeWidth = 1.1,
-        );
-      }
     }
 
     for (int i = 0; i < displayPeers.length; i++) {
@@ -415,13 +414,36 @@ class _MeshTopologyPainter extends CustomPainter {
         Paint()..color = peerColor,
       );
 
+      if (displayPeers.length <= 2) {
+        _drawChipLabel(
+          canvas,
+          displayPeers[i],
+          displayPeers.length == 2
+              ? Offset(pos.dx, center.dy - 22)
+              : Offset(pos.dx, pos.dy + (pos.dy >= center.dy ? 21 : -22)),
+          colors.textPrimary,
+          colors.surfaceSecondary,
+          peerColor,
+        );
+      }
+    }
+
+    if (overflowCount > 0) {
+      final pos = peerPositions.last;
+      canvas.drawLine(
+        center,
+        pos,
+        Paint()
+          ..color = colors.borderStrong
+          ..strokeWidth = 2.2,
+      );
       _drawChipLabel(
         canvas,
-        displayPeers[i],
-        Offset(pos.dx, pos.dy + (pos.dy >= center.dy ? 21 : -22)),
+        overflowCount > 999 ? '+999+' : '+$overflowCount',
+        pos,
         colors.textPrimary,
-        colors.surfaceSecondary,
-        peerColor,
+        colors.surfaceElevated,
+        colors.borderStrong,
       );
     }
 

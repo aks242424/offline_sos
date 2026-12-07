@@ -50,8 +50,30 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "openBluetoothSettings" -> {
+                        openSystemSettings(Settings.ACTION_BLUETOOTH_SETTINGS, result)
+                    }
+
+                    "openLocationSettings" -> {
+                        openSystemSettings(
+                            Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+                            result
+                        )
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun openSystemSettings(action: String, result: MethodChannel.Result) {
+        try {
+            val intent = Intent(action)
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("SYSTEM_SETTINGS_ERR", e.message, null)
+        }
     }
 }

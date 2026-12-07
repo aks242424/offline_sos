@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/models/sos_message.dart';
 import 'core/models/tag_models.dart';
+import 'core/network/mesh_history_sync.dart';
 import 'core/network/mesh_router.dart';
 import 'core/network/nearby_mesh_service.dart';
 import 'core/services/mesh_foreground_service.dart';
@@ -27,6 +28,8 @@ import 'features/identity/identity_tab.dart';
 import 'features/messages/message_entry_card.dart';
 import 'features/messages/messages_tab.dart';
 import 'features/settings/settings_tab.dart';
+
+enum _MissedHistoryChoice { alertsOnly, chatsOnly, both, nothing }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -109,6 +112,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     with WidgetsBindingObserver {
   static const String _prefTextScale = 'offline_sos_text_scale_v20';
   static const String _prefAvatarIndex = 'offline_sos_avatar_idx_v1';
+  static const String _prefCorePermissionIntroShown =
+      'offline_sos_core_permission_intro_v1';
+  static const String _prefSettingsReminderShown =
+      'offline_sos_settings_reminder_v1';
   static const List<int> _retentionOptions = [3, 7, 15, 30, 0];
 
   static const List<String> _securityQuestions = [
@@ -343,7 +350,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   int? _avatarIndex;
   MeshDisplayFormats _displayFormats = MeshDisplayFormats.defaults;
   String _notifMode = 'both';
-  bool _backgroundModeEnabled = true;
+  bool _backgroundModeEnabled = false;
   bool _bluetoothOn = false;
   bool _locationOn = false;
   bool _bluetoothPermGranted = false;
@@ -355,6 +362,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   final Set<String> _selectedMessageIds = {};
   final Set<String> _selectedArchiveIds = {};
   final Set<String> _unreadMessageIds = {};
+  final Set<String> _pendingHistoryPeerIds = {};
 
   final Map<String, String> _connectedPeers = {};
   final Map<String, Set<String>> _syncedIdsPerPeer = {};
@@ -377,6 +385,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   int _duplicatesDropped = 0;
   bool _appInBackground = false;
   bool _pausedMeshForBackground = false;
+  bool _historyPromptOpen = false;
 
   @override
   void initState() {
@@ -443,10 +452,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     await _loadSavedData();
     await _sweepExpiredArchives();
     await _syncForegroundServiceState();
-    await _requestPermissionsAndStartMesh();
+    await _startMeshWithFirstLaunchPermissionFlow();
 
     _syncTimer = Timer.periodic(const Duration(seconds: 12), (_) {
-      unawaited(_syncMeshAlertsToPeer());
+      unawaited(_syncQueuedMessagesToPeers());
     });
     _archiveSweepTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       unawaited(_sweepExpiredArchives());
@@ -454,6 +463,50 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     _meshWatchdogTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       unawaited(_checkMeshWatchdog());
     });
+  }
+
+  Future<void> _startMeshWithFirstLaunchPermissionFlow() async {
+    if (!Platform.isAndroid) {
+      await _requestPermissionsAndStartMesh();
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final alreadyShown =
+        prefs.getBool(_prefCorePermissionIntroShown) ?? false;
+    var requestCorePermissions = false;
+    if (!alreadyShown) {
+      await prefs.setBool(_prefCorePermissionIntroShown, true);
+      if (!mounted) return;
+      requestCorePermissions =
+          await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              icon: const Icon(Icons.bluetooth_searching_rounded),
+              title: const Text('Enable nearby-device permissions?'),
+              content: const Text(
+                'Offline SOS needs Bluetooth, Nearby Devices, and Location '
+                'to discover nearby phones. Notifications are optional and '
+                'can be enabled later in Settings.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Not now'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Continue'),
+                ),
+              ],
+            ),
+          ) ??
+          false;
+    }
+
+    await _requestPermissionsAndStartMesh(
+      requestCorePermissions: requestCorePermissions,
+    );
   }
 
   String _normalizeDeviceName(String raw) {
@@ -1261,32 +1314,37 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   // Verifies runtime permissions and hardware radios (Airplane Mode disables
   // Bluetooth/Wi-Fi by default) before starting Nearby Connections.
-  Future<void> _requestPermissionsAndStartMesh() async {
+  Future<void> _requestPermissionsAndStartMesh({
+    bool requestCorePermissions = false,
+  }) async {
     try {
       if (Platform.isAndroid) {
-        await [
-          Permission.bluetoothScan,
-          Permission.bluetoothAdvertise,
-          Permission.bluetoothConnect,
-          Permission.nearbyWifiDevices,
-          Permission.locationWhenInUse,
-          Permission.notification,
-        ].request();
+        if (requestCorePermissions) {
+          await [
+            Permission.bluetoothScan,
+            Permission.bluetoothAdvertise,
+            Permission.bluetoothConnect,
+            Permission.nearbyWifiDevices,
+            Permission.locationWhenInUse,
+          ].request();
+        }
 
         final btGranted =
             await Permission.bluetoothScan.isGranted &&
             await Permission.bluetoothConnect.isGranted &&
             await Permission.bluetoothAdvertise.isGranted;
+        final nearbyWifiGranted =
+            await Permission.nearbyWifiDevices.isGranted;
         final locGranted = await Permission.locationWhenInUse.isGranted;
         _bluetoothPermGranted = btGranted;
         _locationPermGranted = locGranted;
 
-        if (!btGranted || !locGranted) {
+        if (!btGranted || !nearbyWifiGranted || !locGranted) {
           if (mounted) {
             setState(() {
               _meshActive = false;
               _meshDiagnosticHint =
-                  'Grant Nearby, Bluetooth & Location permissions for peer scanning.';
+                  'Grant Bluetooth, Nearby Devices & Location permissions for peer scanning.';
             });
           }
           return;
@@ -1346,7 +1404,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         });
       }
       await _syncForegroundServiceState();
-      await _syncMeshAlertsToPeer();
+      await _syncQueuedMessagesToPeers();
     } catch (e) {
       _log('startMesh error: $e');
       final errText = e.toString();
@@ -1366,12 +1424,14 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   void _handlePeerConnected(String endpointId, String peerLabel) {
     if (!mounted) return;
     _log('Peer connected: $peerLabel ($endpointId)');
+    _pendingHistoryPeerIds.add(endpointId);
     setState(() {
       _connectedPeers[endpointId] = peerLabel;
       _meshActive = true;
     });
     unawaited(_syncForegroundServiceState());
-    unawaited(_syncMeshAlertsToPeer());
+    unawaited(_syncQueuedMessagesToPeers());
+    if (_mainTab == 1) unawaited(_maybePromptForMissedHistory());
   }
 
   void _handlePeerDisconnected(String endpointId) {
@@ -1390,7 +1450,15 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   void _handleIncomingBytes(String senderEndpointId, Uint8List bytes) {
     try {
-      final rawIncoming = SosMessage.fromBytes(bytes);
+      final historyRequest = MeshHistorySyncRequest.fromBytes(bytes);
+      if (historyRequest != null) {
+        unawaited(_sendRequestedHistory(senderEndpointId, historyRequest));
+        return;
+      }
+
+      final historyItem = MeshHistorySyncItem.fromBytes(bytes);
+      final rawIncoming =
+          historyItem?.message ?? SosMessage.fromBytes(bytes);
       if (rawIncoming == null || rawIncoming.messageId.isEmpty) return;
 
       final decision = MeshRouter.evaluateIncoming(
@@ -1416,26 +1484,33 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
       if (decision.shouldDeliverLocally) {
         final localPacket = rawIncoming.copyWith(
-          deliveryStatus: rawIncoming.hopCount > 0
-              ? 'Relayed · H${rawIncoming.hopCount}'
-              : 'Received',
+          deliveryStatus: historyItem != null
+              ? 'Recovered'
+              : (rawIncoming.hopCount > 0
+                    ? 'Relayed · H${rawIncoming.hopCount}'
+                    : 'Received'),
         );
         _allMessages.insert(0, localPacket);
         if (_mainTab != 1) {
           _unreadMessageIds.add(localPacket.messageId);
         }
-        _log('Delivered packet ${localPacket.category} from ${localPacket.senderNode}');
+        _log(
+          '${historyItem != null ? 'Recovered' : 'Delivered'} packet '
+          '${localPacket.category} from ${localPacket.senderNode}',
+        );
         if (mounted) setState(() {});
         unawaited(_saveMessages());
-        unawaited(
-          _notificationService.showForIncomingMessage(
-            message: localPacket,
-            notifMode: _notifMode,
-          ),
-        );
+        if (historyItem == null) {
+          unawaited(
+            _notificationService.showForIncomingMessage(
+              message: localPacket,
+              notifMode: _notifMode,
+            ),
+          );
+        }
       }
 
-      if (decision.forwardedMessage != null) {
+      if (historyItem == null && decision.forwardedMessage != null) {
         unawaited(
           _relayToConnectedPeers(
             decision.forwardedMessage!,
@@ -1446,6 +1521,173 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     } catch (e) {
       _log('Incoming payload error: $e');
     }
+  }
+
+  Future<void> _maybePromptForMissedHistory() async {
+    _pendingHistoryPeerIds.removeWhere(
+      (peerId) => !_connectedPeers.containsKey(peerId),
+    );
+    if (!mounted ||
+        _mainTab != 1 ||
+        _historyPromptOpen ||
+        _pendingHistoryPeerIds.isEmpty) {
+      return;
+    }
+
+    _historyPromptOpen = true;
+    _MissedHistoryChoice? choice;
+    try {
+      choice = await showDialog<_MissedHistoryChoice>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Recover missed items?'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Choose what to retrieve from connected peers. Up to 25 '
+                    'recent items per peer will be checked; duplicates are skipped. '
+                    'Private chats are only returned to their intended device.',
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.warning_amber_rounded,
+                    color: Color(0xFFFF512F),
+                  ),
+                  title: const Text('Alerts only'),
+                  onTap: () => Navigator.pop(
+                    context,
+                    _MissedHistoryChoice.alertsOnly,
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.chat_bubble_outline,
+                    color: Color(0xFF0EA5E9),
+                  ),
+                  title: const Text('Chats only'),
+                  onTap: () => Navigator.pop(
+                    context,
+                    _MissedHistoryChoice.chatsOnly,
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.forum_outlined,
+                    color: Color(0xFF8B5CF6),
+                  ),
+                  title: const Text('Alerts and chats'),
+                  onTap: () => Navigator.pop(
+                    context,
+                    _MissedHistoryChoice.both,
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.close_rounded),
+                  title: const Text('Nothing'),
+                  onTap: () => Navigator.pop(
+                    context,
+                    _MissedHistoryChoice.nothing,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _historyPromptOpen = false;
+    }
+
+    if (choice == null || !mounted) return;
+    final peerIds = _pendingHistoryPeerIds
+        .where(_connectedPeers.containsKey)
+        .toList();
+    _pendingHistoryPeerIds.removeAll(peerIds);
+    if (choice == _MissedHistoryChoice.nothing) return;
+
+    final request = MeshHistorySyncRequest(
+      includeAlerts:
+          choice == _MissedHistoryChoice.alertsOnly ||
+          choice == _MissedHistoryChoice.both,
+      includeChats:
+          choice == _MissedHistoryChoice.chatsOnly ||
+          choice == _MissedHistoryChoice.both,
+    );
+    var sentCount = 0;
+    for (final peerId in peerIds) {
+      if (!_connectedPeers.containsKey(peerId)) continue;
+      try {
+        await _meshService.sendBytes(peerId, request.toBytes());
+        sentCount++;
+      } catch (e) {
+        _pendingHistoryPeerIds.add(peerId);
+        _log('History request failed for ${_connectedPeers[peerId]}: $e');
+      }
+    }
+
+    if (sentCount > 0) {
+      _showSnack(
+        'Recovery requested from $sentCount peer${sentCount == 1 ? '' : 's'}.',
+      );
+    } else if (peerIds.isNotEmpty) {
+      _showSnack('Could not request missed items. Check the mesh connection.');
+    } else {
+      _showSnack('No connected peers are available for recovery.');
+    }
+  }
+
+  Future<void> _sendRequestedHistory(
+    String endpointId,
+    MeshHistorySyncRequest request,
+  ) async {
+    final peerLabel = _connectedPeers[endpointId];
+    if (peerLabel == null) return;
+
+    final selectedMessages = _allMessages.where((message) {
+      if (message.isArchived ||
+          _deletedIds.contains(message.messageId)) {
+        return false;
+      }
+      if (message.isDirect) {
+        return request.includeChats && message.targetNode == peerLabel;
+      }
+      return (request.includeAlerts && message.isAlertItem) ||
+          (request.includeChats && !message.isAlertItem);
+    }).toList();
+
+    var sentCount = 0;
+    for (final message in selectedMessages) {
+      if (sentCount >= 25) break;
+      final prepared = message.isDirect
+          ? message
+          : MeshRouter.preparePeerSyncForward(
+              message: message,
+              connectedPeerCount: _connectedPeers.length,
+              deletedIds: _deletedIds,
+            );
+      if (prepared == null) continue;
+
+      try {
+        await _meshService.sendBytes(
+          endpointId,
+          MeshHistorySyncItem(prepared).toBytes(),
+        );
+        sentCount++;
+      } catch (e) {
+        _log('History response failed for $peerLabel: $e');
+        break;
+      }
+    }
+    _log('Sent $sentCount requested history items to $peerLabel');
   }
 
   Future<int> _relayToConnectedPeers(
@@ -1480,9 +1722,12 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     return successCount;
   }
 
-  Future<void> _syncMeshAlertsToPeer() async {
+  Future<void> _syncQueuedMessagesToPeers() async {
     if (_connectedPeers.isEmpty) return;
-    final items = _allMessages.take(25).toList();
+    final items = _allMessages
+        .where((message) => message.deliveryStatus.startsWith('Queued'))
+        .take(25)
+        .toList();
     bool updatedQueued = false;
     for (final msg in items) {
       final prepared = MeshRouter.preparePeerSyncForward(
@@ -2514,12 +2759,6 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                               fontWeight: FontWeight.w700,
                             ),
                           ),
-                          subtitle: Text(
-                            isAlert
-                                ? 'Routed to Alerts · tap to revert to Chat'
-                                : 'Defaults to Chat · requires PIN to enable Alert',
-                            style: TextStyle(fontSize: 11.5, color: c.textMuted),
-                          ),
                           onChanged: (v) async {
                             final ok = await _requirePinForCustomRouting();
                             if (!ok || !ctx.mounted) return;
@@ -2706,9 +2945,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       MeshPermissionItem(
         id: 'location',
         title: 'Location',
-        description: 'Share GPS coordinates & find nearby phones',
+        description: 'Find nearby peers and optionally attach GPS to SOS',
         granted: loc,
         icon: Icons.location_on_rounded,
+        color: const Color(0xFF10B981),
       ),
       MeshPermissionItem(
         id: 'bluetooth',
@@ -2716,6 +2956,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         description: 'Scan & connect to nearby devices offline',
         granted: btAll,
         icon: Icons.bluetooth_connected_rounded,
+        color: const Color(0xFF0EA5E9),
       ),
       MeshPermissionItem(
         id: 'nearby_wifi',
@@ -2723,6 +2964,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         description: 'Fast direct device transfers offline',
         granted: nearbyWifi,
         icon: Icons.wifi_rounded,
+        color: const Color(0xFFF59E0B),
       ),
       MeshPermissionItem(
         id: 'notification',
@@ -2730,6 +2972,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         description: 'Receive emergency alert & message notifications',
         granted: notif,
         icon: Icons.notifications_active_rounded,
+        color: const Color(0xFF8B5CF6),
       ),
     ];
   }
@@ -2753,8 +2996,13 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         case 'notification':
           await Permission.notification.request();
           break;
+        default:
+          _log('Unknown permission identifier: $id');
+          return;
       }
-    } catch (_) {}
+    } catch (e) {
+      _log('Permission request failed ($id): $e');
+    }
     if (mounted) {
       setState(() {});
       await _requestPermissionsAndStartMesh();
@@ -2796,6 +3044,62 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     } catch (_) {
       _showSnack('Permissions controlled via system App Info');
     }
+  }
+
+  Future<void> _openMobileSystemSettings({
+    required String method,
+    required String label,
+  }) async {
+    if (!Platform.isAndroid) {
+      await _openPermissionsSettings();
+      return;
+    }
+
+    try {
+      final opened =
+          await _platformChannel.invokeMethod<bool>(method) ?? false;
+      if (!opened && mounted) {
+        _showSnack('Could not open $label settings');
+      }
+    } catch (e) {
+      _log('Could not open $label settings: $e');
+      if (mounted) _showSnack('Could not open $label settings');
+    }
+  }
+
+  Future<void> _openBluetoothSystemSettings() => _openMobileSystemSettings(
+    method: 'openBluetoothSettings',
+    label: 'Bluetooth',
+  );
+
+  Future<void> _openLocationSystemSettings() => _openMobileSystemSettings(
+    method: 'openLocationSettings',
+    label: 'Location',
+  );
+
+  Future<void> _showSettingsReminderOnce() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_prefSettingsReminderShown) ?? false) return;
+    await prefs.setBool(_prefSettingsReminderShown, true);
+    if (!mounted || _mainTab != 4) return;
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.tune_rounded, color: Color(0xFF8B5CF6)),
+        title: const Text('Your privacy and background settings'),
+        content: const Text(
+          'Background running is off by default. Optional permissions are '
+          'requested only when you choose Allow in the Permissions section.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildEntryCard(
@@ -2901,6 +3205,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           locationAllowed: _locationPermGranted && _locationOn,
           onOpenDiagnostics: _openDiagnosticsScreen,
           onOpenPermissions: _openPermissionsSettings,
+          onOpenBluetoothSettings: () =>
+              unawaited(_openBluetoothSystemSettings()),
+          onOpenLocationSettings: () =>
+              unawaited(_openLocationSystemSettings()),
           onSelectTag: (name) => setState(() => _selectedTagName = name),
           onOpenSlotPicker: _openSlotPicker,
           onRetryMesh: _restartMeshSession,
@@ -3278,6 +3586,11 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                         _unreadMessageIds.clear();
                       }
                       setState(() => _mainTab = idx);
+                      if (idx == 1) {
+                        unawaited(_maybePromptForMissedHistory());
+                      } else if (idx == 4) {
+                        unawaited(_showSettingsReminderOnce());
+                      }
                     },
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 220),

@@ -27,6 +27,8 @@ class EmergencyTabView extends StatefulWidget {
   final VoidCallback? onRetryMesh;
   final VoidCallback? onOpenDiagnostics;
   final VoidCallback? onOpenPermissions;
+  final VoidCallback? onOpenBluetoothSettings;
+  final VoidCallback? onOpenLocationSettings;
   final VoidCallback onSend;
 
   const EmergencyTabView({
@@ -49,6 +51,8 @@ class EmergencyTabView extends StatefulWidget {
     this.onRetryMesh,
     this.onOpenDiagnostics,
     this.onOpenPermissions,
+    this.onOpenBluetoothSettings,
+    this.onOpenLocationSettings,
     required this.onSend,
   });
 
@@ -197,9 +201,8 @@ class _EmergencyTabViewState extends State<EmergencyTabView>
                   emphasized: widget.bluetoothAllowed,
                   modeColor: bluetoothModeColor,
                   scale: s,
-                  onTap: widget.bluetoothAllowed
-                      ? widget.onOpenDiagnostics
-                      : widget.onOpenPermissions,
+                  onTap: widget.onOpenBluetoothSettings ??
+                      widget.onOpenPermissions,
                 ),
               ),
               const SizedBox(width: 8),
@@ -214,9 +217,8 @@ class _EmergencyTabViewState extends State<EmergencyTabView>
                   emphasized: widget.locationAllowed,
                   modeColor: locationModeColor,
                   scale: s,
-                  onTap: widget.locationAllowed
-                      ? widget.onOpenDiagnostics
-                      : widget.onOpenPermissions,
+                  onTap: widget.onOpenLocationSettings ??
+                      widget.onOpenPermissions,
                 ),
               ),
             ],

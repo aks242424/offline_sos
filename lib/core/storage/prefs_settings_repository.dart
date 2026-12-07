@@ -136,7 +136,7 @@ class PrefsSettingsRepository {
     final savedGPhone = prefs.getString(_prefGuardianPhone) ?? '';
     final savedGRel = prefs.getString(_prefGuardianRelationship) ?? '';
     final savedNotif = prefs.getString(_prefNotifMode) ?? 'both';
-    final savedBg = prefs.getBool(_prefBackgroundMode) ?? true;
+    final savedBg = prefs.getBool(_prefBackgroundMode) ?? false;
     final savedAlertTheme = prefs.getString(_prefFeedAlertTheme) ?? 'crimson';
     final savedChatTheme = prefs.getString(_prefFeedChatTheme) ?? 'ocean';
 
