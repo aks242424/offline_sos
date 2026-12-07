@@ -17,6 +17,8 @@ class MeshRelayDecision {
 }
 
 class MeshRouter {
+  /// Adapts hop TTL between 3 and 7 so alerts travel farther in sparse meshes
+  /// while limiting broadcast flooding when many peers are connected.
   static int computeMaxHops({
     required bool isAlert,
     required int connectedPeerCount,
@@ -30,6 +32,7 @@ class MeshRouter {
     return baseHops.clamp(3, 7);
   }
 
+  /// Filters tombstoned/duplicate messages and decides local delivery & relay.
   static MeshRelayDecision evaluateIncoming({
     required SosMessage message,
     required String localDisplayIdentity,

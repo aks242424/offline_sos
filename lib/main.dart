@@ -1,8 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,9 +17,13 @@ import 'core/services/mesh_location_service.dart';
 import 'core/services/mesh_notification_service.dart';
 import 'core/storage/mesh_storage_repository.dart';
 import 'core/storage/prefs_settings_repository.dart';
+import 'core/ui/mesh_theme.dart';
 import 'features/archive/archive_tab.dart';
+import 'features/diagnostics/mesh_diagnostics_screen.dart';
 import 'features/emergency/emergency_tab.dart';
+import 'features/identity/identity_sheets.dart';
 import 'features/identity/identity_tab.dart';
+import 'features/messages/message_entry_card.dart';
 import 'features/messages/messages_tab.dart';
 import 'features/settings/settings_tab.dart';
 
@@ -27,29 +32,73 @@ void main() {
   runApp(const OfflineSosApp());
 }
 
-class OfflineSosApp extends StatelessWidget {
+class OfflineSosApp extends StatefulWidget {
   const OfflineSosApp({super.key});
+
+  @override
+  State<OfflineSosApp> createState() => _OfflineSosAppState();
+}
+
+class _OfflineSosAppState extends State<OfflineSosApp> {
+  static const String _prefThemeMode = 'offline_sos_theme_mode_v1';
+  ThemeMode _themeMode = ThemeMode.dark;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadSavedTheme());
+  }
+
+  Future<void> _loadSavedTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString(_prefThemeMode);
+    if (!mounted) return;
+    if (saved == 'light') {
+      setState(() => _themeMode = ThemeMode.light);
+    } else if (saved == 'dark') {
+      setState(() => _themeMode = ThemeMode.dark);
+    }
+  }
+
+  Future<void> _toggleTheme() async {
+    final next = _themeMode == ThemeMode.dark
+        ? ThemeMode.light
+        : ThemeMode.dark;
+    setState(() => _themeMode = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _prefThemeMode,
+      next == ThemeMode.light ? 'light' : 'dark',
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Offline SOS',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(
-        scaffoldBackgroundColor: const Color(0xFF06080E),
-        colorScheme: const ColorScheme.dark(
-          primary: Color(0xFFFF2D55),
-          secondary: Color(0xFF38BDF8),
-          surface: Color(0xFF0E131F),
-        ),
+      theme: OfflineSosTheme.light,
+      darkTheme: OfflineSosTheme.dark,
+      themeMode: _themeMode,
+      themeAnimationDuration: const Duration(milliseconds: 240),
+      themeAnimationCurve: Curves.easeInOut,
+      home: MeshHomeScreen(
+        isDark: _themeMode == ThemeMode.dark,
+        onToggleTheme: _toggleTheme,
       ),
-      home: const MeshHomeScreen(),
     );
   }
 }
 
 class MeshHomeScreen extends StatefulWidget {
-  const MeshHomeScreen({super.key});
+  final bool isDark;
+  final VoidCallback onToggleTheme;
+
+  const MeshHomeScreen({
+    super.key,
+    required this.isDark,
+    required this.onToggleTheme,
+  });
 
   @override
   State<MeshHomeScreen> createState() => _MeshHomeScreenState();
@@ -58,6 +107,7 @@ class MeshHomeScreen extends StatefulWidget {
 class _MeshHomeScreenState extends State<MeshHomeScreen>
     with WidgetsBindingObserver {
   static const String _prefTextScale = 'offline_sos_text_scale_v20';
+  static const String _prefAvatarIndex = 'offline_sos_avatar_idx_v1';
   static const List<int> _retentionOptions = [3, 5, 7, 15, 30];
 
   static const List<String> _securityQuestions = [
@@ -67,59 +117,176 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     'What is your favorite color?',
   ];
 
+  static const List<Color> _customTagPalette = [
+    Color(0xFF8B5CF6),
+    Color(0xFFEC4899),
+    Color(0xFF0EA5E9),
+    Color(0xFF10B981),
+    Color(0xFFF97316),
+    Color(0xFF3B82F6),
+    Color(0xFFEF4444),
+    Color(0xFF14B8A6),
+  ];
+
   static const List<MeshTagItem> _builtInTags = [
     MeshTagItem(
       name: 'SOS',
-      subtitle: 'Emergency',
+      subtitle: 'Critical Alert',
+      defaultValue: 'EMERGENCY SOS: Need immediate help!',
       icon: Icons.warning_amber_rounded,
-      color: Color(0xFFFF2D55),
+      color: Color(0xFFFF512F),
+      isFixed: true,
       sendAsAlert: true,
       isLocation: true,
+      presetMessages: [
+        'EMERGENCY SOS: Need immediate help!',
+        'Critical danger here — send rescue immediately!',
+        'SOS! Stranded without signal, urgent extraction needed.',
+      ],
     ),
     MeshTagItem(
       name: 'Medical',
-      subtitle: 'Health/Med',
+      subtitle: 'Injury / Med ID',
+      defaultValue: 'Medical emergency — see attached health details',
       icon: Icons.medical_services_rounded,
-      color: Color(0xFFFF453A),
+      color: Color(0xFFE11D48),
+      isFixed: true,
       sendAsAlert: true,
       isMedical: true,
+      presetMessages: [
+        'Medical emergency — see attached health details',
+        'Serious injury reported — need first aid or paramedic.',
+        'Urgent medication or medical supplies needed here.',
+      ],
     ),
     MeshTagItem(
-      name: 'Help',
-      subtitle: 'Assistance',
-      icon: Icons.sos_rounded,
-      color: Color(0xFFFF9F0A),
+      name: 'Trapped',
+      subtitle: 'Need Rescue',
+      defaultValue: 'Trapped or blocked — need rescue at this location',
+      icon: Icons.crisis_alert_rounded,
+      color: Color(0xFFF59E0B),
       sendAsAlert: true,
+      isLocation: true,
+      presetMessages: [
+        'Trapped or blocked — need rescue at this location',
+        'Pinned under debris / inside building — cannot exit.',
+        'Road blocked / stranded — rescue assistance needed.',
+      ],
+    ),
+    MeshTagItem(
+      name: 'Supplies',
+      subtitle: 'Water / Food',
+      defaultValue: 'Need drinking water, food, or essential supplies',
+      icon: Icons.water_drop_rounded,
+      color: Color(0xFF06B6D4),
+      sendAsAlert: true,
+      presetMessages: [
+        'Need drinking water, food, or essential supplies',
+        'Out of clean water and dry rations at this spot.',
+        'Need blankets, flashlight batteries, or first-aid kit.',
+      ],
     ),
     MeshTagItem(
       name: 'Location',
-      subtitle: 'GPS Pin',
+      subtitle: 'GPS Check-In',
+      defaultValue: 'Sharing my current GPS coordinates',
       icon: Icons.location_on_rounded,
-      color: Color(0xFF30D158),
+      color: Color(0xFF22C55E),
       sendAsAlert: false,
       isLocation: true,
+      presetMessages: [
+        'Sharing my current GPS coordinates',
+        'Moving toward the main road — sharing live position.',
+        'Waiting at pinned coordinates — area is clear so far.',
+      ],
     ),
     MeshTagItem(
       name: 'Safe',
-      subtitle: 'All Good',
+      subtitle: 'I Am Safe',
+      defaultValue: 'Checked in — I am safe and accounted for',
       icon: Icons.verified_user_rounded,
-      color: Color(0xFF32ADE6),
+      color: Color(0xFF3B82F6),
       sendAsAlert: false,
+      presetMessages: [
+        'Checked in — I am safe and accounted for',
+        'Reached safety with family — no injuries reported.',
+        'Situation stable here — standing by on mesh.',
+      ],
+    ),
+    MeshTagItem(
+      name: 'Hazard',
+      subtitle: 'Fire / Flood',
+      defaultValue: 'Hazard nearby — avoid this area',
+      icon: Icons.local_fire_department_rounded,
+      color: Color(0xFFEA580C),
+      sendAsAlert: true,
+      isLocation: true,
+      presetMessages: [
+        'Hazard nearby — avoid this area',
+        'Fire, smoke, or downed power line ahead — stay clear!',
+        'Rising floodwater / landslide risk — use alternate route.',
+      ],
+    ),
+    MeshTagItem(
+      name: 'Shelter',
+      subtitle: 'Safe Zone',
+      defaultValue: 'At safe shelter / assembly point',
+      icon: Icons.night_shelter_rounded,
+      color: Color(0xFF14B8A6),
+      sendAsAlert: false,
+      isLocation: true,
+      presetMessages: [
+        'At safe shelter / assembly point',
+        'Shelter open here with dry space and power.',
+        'Heading to nearest community shelter or relief camp.',
+      ],
+    ),
+    MeshTagItem(
+      name: 'Help',
+      subtitle: 'Urgent Aid',
+      defaultValue: 'Need urgent assistance at my location',
+      icon: Icons.sos_rounded,
+      color: Color(0xFFEAB308),
+      sendAsAlert: true,
+      presetMessages: [
+        'Need urgent assistance at my location',
+        'Vehicle stranded / urgent local assistance needed.',
+        'Elderly or child needs transport help at this point.',
+      ],
+    ),
+    MeshTagItem(
+      name: 'Battery',
+      subtitle: 'Low Power',
+      defaultValue: 'Battery critical — device may go offline soon',
+      icon: Icons.battery_alert_rounded,
+      color: Color(0xFFA855F7),
+      sendAsAlert: false,
+      presetMessages: [
+        'Battery critical — device may go offline soon',
+        'Switching to low-power mode (<15% battery left).',
+        'Conserving phone battery — will check mesh hourly.',
+      ],
     ),
     MeshTagItem(
       name: 'Chat',
-      subtitle: 'General',
+      subtitle: 'Field Note',
+      defaultValue: 'Quick check-in from mesh node',
       icon: Icons.chat_bubble_rounded,
-      color: Color(0xFFBF5AF2),
+      color: Color(0xFF6366F1),
       sendAsAlert: false,
+      presetMessages: [
+        'Quick check-in from mesh node',
+        'Mesh signal active — anyone nearby online?',
+        'Copy that — standing by for further updates.',
+      ],
     ),
   ];
 
   static const List<String> _defaultHomeSlots = [
-    'Help',
+    'Trapped',
+    'Supplies',
     'Location',
     'Safe',
-    'Chat',
   ];
 
   final MeshStorageRepository _storageRepository = PrefsMeshStorageRepository();
@@ -131,26 +298,25 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   final MeshLocationService _locationService = const MeshLocationService();
   late final NearbyMeshService _meshService;
 
-  final TextEditingController _msgCtrl = TextEditingController();
-
   int _mainTab = 0;
   int _messagesSubTab = 1;
   String _selectedTagName = 'SOS';
   bool _sending = false;
   bool _meshActive = false;
-  String? _lastSendTimeLabel;
+  bool _reloading = false;
 
   String _deviceName = 'OfflineNode';
+  String _deviceModel = 'Local Node';
   String _savedDeviceName = '';
   String _fallbackNodeId = 'NODE';
 
   String? _pinCode;
   String _securityQuestion = _securityQuestions.first;
   String _securityAnswer = '';
-  bool _identityUnlocked = false;
 
   String _guardianName = '';
   String _guardianPhone = '';
+  String _guardianRelationship = '';
 
   String _medName = '';
   String _medPhone = '';
@@ -158,25 +324,40 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   String _medAddress = '';
   String _medIdName = '';
   String _medIdNumber = '';
+  String _medBloodGroup = '';
+  String _medAllergies = '';
+  String _medConditions = '';
+  String _medMedications = '';
+  String _medNotes = '';
 
   double _textScale = 1.0;
+  int? _avatarIndex;
   String _notifMode = 'both';
   bool _backgroundModeEnabled = true;
+  bool _bluetoothOn = false;
+  bool _locationOn = false;
+  bool _bluetoothPermGranted = false;
+  bool _locationPermGranted = false;
 
   int _autoDeleteDays = 7;
   List<String> _editableHomeSlots = List<String>.from(_defaultHomeSlots);
   List<String> _selectedFilterTags = [];
   final Set<String> _selectedMessageIds = {};
   final Set<String> _selectedArchiveIds = {};
+  final Set<String> _unreadMessageIds = {};
 
   final Map<String, String> _connectedPeers = {};
+  final Map<String, Set<String>> _syncedIdsPerPeer = {};
   String? _selectedTargetPeerId;
+  String? _meshDiagnosticHint;
+  final List<String> _diagnosticEvents = [];
 
   final List<SosMessage> _allMessages = [];
   final Set<String> _seenIds = {};
   final Set<String> _deletedIds = {};
   final List<CustomTagEntry> _customTagEntries = [];
   final Map<String, bool> _tagAlertOverrides = {};
+  final Map<String, String> _tagDefaultTextOverrides = {};
   final List<ExtraDetailEntry> _extraDetails = [];
 
   Timer? _syncTimer;
@@ -217,6 +398,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         unawaited(_resumeMeshFromBackground());
       } else {
         unawaited(_sweepExpiredArchives());
+        if (!_meshActive) {
+          unawaited(_requestPermissionsAndStartMesh());
+        }
       }
     }
   }
@@ -227,13 +411,20 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     _syncTimer?.cancel();
     _archiveSweepTimer?.cancel();
     _meshWatchdogTimer?.cancel();
-    _msgCtrl.dispose();
     unawaited(_meshService.stopAll());
     super.dispose();
   }
 
   void _log(String line) {
     debugPrint('[OfflineSOS] $line');
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    _diagnosticEvents.insert(0, '[$hh:$mm:$ss] $line');
+    if (_diagnosticEvents.length > 60) {
+      _diagnosticEvents.removeRange(60, _diagnosticEvents.length);
+    }
   }
 
   Future<void> _initApp() async {
@@ -279,6 +470,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             ? idPart.substring(idPart.length - 4)
             : 'NODE';
         _fallbackNodeId = suffix.toUpperCase();
+        _deviceModel = model.isNotEmpty ? model : 'Android Device';
         _deviceName = _normalizeDeviceName(
           model.isNotEmpty ? model : 'Android-$suffix',
         );
@@ -286,27 +478,55 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         final i = await info.iosInfo;
         final name = i.name.trim();
         _fallbackNodeId = 'IOS';
+        _deviceModel = i.model.trim().isNotEmpty ? i.model.trim() : 'iPhone';
         _deviceName = _normalizeDeviceName(name.isNotEmpty ? name : 'iPhone');
       }
     } catch (_) {
       _fallbackNodeId = 'NODE';
+      _deviceModel = 'Local Node';
       _deviceName = 'OfflineNode';
     }
   }
 
+  bool _isBuiltInTagName(String tagName) =>
+      _builtInTags.any((b) => b.name.toLowerCase() == tagName.toLowerCase());
+
   List<MeshTagItem> _allAvailableTags() {
-    final customItems = _customTagEntries.map(
-      (c) => MeshTagItem(
+    final builtIns = _builtInTags.map((b) {
+      final hasOverride = _tagDefaultTextOverrides.containsKey(b.name);
+      final overrideText = hasOverride ? _tagDefaultTextOverrides[b.name]! : null;
+      return MeshTagItem(
+        name: b.name,
+        subtitle: b.subtitle,
+        defaultValue: hasOverride
+            ? (overrideText!.isEmpty ? null : overrideText)
+            : b.defaultValue,
+        icon: b.icon,
+        color: b.color,
+        isFixed: b.isFixed,
+        isCustom: b.isCustom,
+        isMedical: b.isMedical,
+        isLocation: b.isLocation,
+        sendAsAlert: b.sendAsAlert,
+        presetMessages: b.presetMessages,
+      );
+    });
+    final customItems = List<MeshTagItem>.generate(_customTagEntries.length, (i) {
+      final c = _customTagEntries[i];
+      final routedAlert = _tagAlertOverrides.containsKey(c.name)
+          ? _tagAlertOverrides[c.name]!
+          : c.sendAsAlert;
+      return MeshTagItem(
         name: c.name,
         subtitle: 'Custom',
         defaultValue: c.value.trim().isEmpty ? null : c.value.trim(),
         icon: Icons.label_important_rounded,
-        color: const Color(0xFF38BDF8),
+        color: _customTagPalette[i % _customTagPalette.length],
         isCustom: true,
-        sendAsAlert: c.sendAsAlert,
-      ),
-    );
-    return [..._builtInTags, ...customItems];
+        sendAsAlert: routedAlert,
+      );
+    });
+    return [...builtIns, ...customItems];
   }
 
   MeshTagItem _tagFor(String name) {
@@ -318,10 +538,24 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   }
 
   bool _isAlertTag(String tagName) {
+    if (_isBuiltInTagName(tagName)) {
+      return _tagFor(tagName).sendAsAlert;
+    }
     if (_tagAlertOverrides.containsKey(tagName)) {
       return _tagAlertOverrides[tagName]!;
     }
     return _tagFor(tagName).sendAsAlert;
+  }
+
+  // Built-in tags follow real-life Alert/Chat rules; custom tags honor PIN-protected overrides.
+  bool _messageIsAlert(SosMessage m) {
+    if (_isBuiltInTagName(m.category)) {
+      return _tagFor(m.category).sendAsAlert;
+    }
+    if (_tagAlertOverrides.containsKey(m.category)) {
+      return _tagAlertOverrides[m.category]!;
+    }
+    return m.isAlertItem;
   }
 
   List<MeshTagItem> _emergencyGridTiles() {
@@ -329,8 +563,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         ? _editableHomeSlots.take(4).toList()
         : List<String>.from(_defaultHomeSlots);
     return [
-      _builtInTags[0],
-      _builtInTags[1],
+      _tagFor(_builtInTags[0].name),
+      _tagFor(_builtInTags[1].name),
       _tagFor(slots[0]),
       _tagFor(slots[1]),
       _tagFor(slots[2]),
@@ -355,18 +589,25 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     if (!mounted) return;
     setState(() {
       _textScale = savedScale.clamp(0.90, 1.20);
+      _avatarIndex = prefs.getInt(_prefAvatarIndex);
       _savedDeviceName = settings.savedDeviceName;
       _pinCode = settings.pinCode;
       _securityQuestion = settings.securityQuestion;
       _securityAnswer = settings.securityAnswer;
       _guardianName = settings.guardianName;
       _guardianPhone = settings.guardianPhone;
+      _guardianRelationship = settings.guardianRelationship;
       _medName = settings.medName;
       _medPhone = settings.medPhone;
       _medParentPhone = settings.medParentPhone;
       _medAddress = settings.medAddress;
       _medIdName = settings.medIdName;
       _medIdNumber = settings.medIdNumber;
+      _medBloodGroup = settings.medBloodGroup;
+      _medAllergies = settings.medAllergies;
+      _medConditions = settings.medConditions;
+      _medMedications = settings.medMedications;
+      _medNotes = settings.medNotes;
       _editableHomeSlots = settings.editableHomeSlots;
       _notifMode = settings.notifMode;
       _backgroundModeEnabled = settings.backgroundModeEnabled;
@@ -376,7 +617,11 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         ..addAll(settings.customTagEntries);
       _tagAlertOverrides
         ..clear()
-        ..addAll(settings.tagAlertOverrides);
+        ..addAll(settings.tagAlertOverrides)
+        ..removeWhere((key, _) => _isBuiltInTagName(key));
+      _tagDefaultTextOverrides
+        ..clear()
+        ..addAll(settings.tagDefaultTextOverrides);
       _extraDetails
         ..clear()
         ..addAll(settings.extraDetails);
@@ -418,6 +663,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     _allMessages.removeWhere((m) => targetSet.contains(m.messageId));
     _selectedMessageIds.removeAll(targetSet);
     _selectedArchiveIds.removeAll(targetSet);
+    _unreadMessageIds.removeAll(targetSet);
     if (mounted) setState(() {});
     await _storageRepository.recordTombstonesAndPurge(
       newlyDeletedIds: targetSet,
@@ -454,6 +700,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         setState(() {
           _meshActive = false;
           _connectedPeers.clear();
+          _syncedIdsPerPeer.clear();
           _selectedTargetPeerId = null;
         });
       }
@@ -473,41 +720,91 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
   }
 
+  Future<void> _restartMeshSession() async {
+    if (_reloading) return;
+    setState(() => _reloading = true);
+    _showSnack('Re-scanning and refreshing mesh links...');
+    try {
+      await _meshService.stopAll();
+      _meshService.clearSessionState();
+      setState(() {
+        _connectedPeers.clear();
+        _syncedIdsPerPeer.clear();
+        _selectedTargetPeerId = null;
+        _meshActive = false;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await _requestPermissionsAndStartMesh();
+    } finally {
+      if (mounted) setState(() => _reloading = false);
+    }
+  }
+
   bool _hasPinSet() =>
       _pinCode != null && RegExp(r'^\d{4}$').hasMatch(_pinCode!);
 
-  Future<bool> _ensureIdentityUnlocked() async {
-    if (!_hasPinSet() || _identityUnlocked) return true;
+  Future<bool> _ensureIdentityUnlocked({String? reason}) async {
+    if (!_hasPinSet()) return true;
     final ctrl = TextEditingController();
+    bool obscure = true;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0E131F),
-        title: const Text('Enter 4-Digit PIN'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          obscureText: true,
-          maxLength: 4,
-          decoration: const InputDecoration(hintText: '4-digit PIN'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: const Text('Enter 4-Digit PIN'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (reason != null && reason.isNotEmpty) ...[
+                Text(
+                  reason,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: OfflineSosTheme.textSecondaryOf(ctx),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                obscureText: obscure,
+                maxLength: 4,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: '4-digit PIN',
+                  suffixIcon: IconButton(
+                    icon: Icon(
+                      obscure
+                          ? Icons.visibility_off_rounded
+                          : Icons.visibility_rounded,
+                    ),
+                    onPressed: () => setLocal(() => obscure = !obscure),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == _pinCode),
+              child: const Text('Confirm'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim() == _pinCode),
-            child: const Text('Unlock'),
-          ),
-        ],
       ),
     );
     if (!mounted) return false;
-    if (ok == true) {
-      setState(() => _identityUnlocked = true);
-      return true;
-    }
+    if (ok == true) return true;
     if (ok == false) {
       _showSnack('Incorrect PIN');
     }
@@ -516,96 +813,73 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   Future<void> _openSetOrChangePinDialog() async {
     if (_hasPinSet()) {
-      final unlocked = await _ensureIdentityUnlocked();
+      final unlocked = await _ensureIdentityUnlocked(
+        reason: 'Enter current PIN before changing it.',
+      );
       if (!unlocked) return;
     }
     if (!mounted) return;
-    final pinCtrl = TextEditingController(text: _pinCode ?? '');
-    final ansCtrl = TextEditingController(text: _securityAnswer);
-    String selectedQ = _securityQuestion;
+    final res = await showSetPinBottomSheet(
+      context,
+      isChanging: _hasPinSet(),
+      initialPin: _pinCode,
+      initialQuestion: _securityQuestion,
+      initialAnswer: _securityAnswer,
+      securityQuestions: _securityQuestions,
+    );
+    if (res == null) return;
+    await _settingsRepository.savePinAndRecovery(
+      pin: res.pin,
+      question: res.question,
+      answer: res.answer,
+    );
+    if (mounted) {
+      setState(() {
+        _pinCode = res.pin;
+        _securityQuestion = res.question;
+        _securityAnswer = res.answer;
+      });
+    }
+    _showSnack('Security PIN saved');
+  }
 
-    final saved = await showDialog<bool>(
+  Future<void> _removePin() async {
+    if (!_hasPinSet()) return;
+    final unlocked = await _ensureIdentityUnlocked();
+    if (!unlocked || !mounted) return;
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF0E131F),
-          title: Text(_hasPinSet() ? 'Change 4-Digit PIN' : 'Set 4-Digit PIN'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: pinCtrl,
-                  keyboardType: TextInputType.number,
-                  maxLength: 4,
-                  decoration: const InputDecoration(
-                    labelText: '4-Digit PIN (0000-9999)',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedQ,
-                  dropdownColor: const Color(0xFF0E131F),
-                  items: _securityQuestions
-                      .map((q) => DropdownMenuItem(value: q, child: Text(q)))
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setLocal(() => selectedQ = v);
-                  },
-                  decoration: const InputDecoration(
-                    labelText: 'Recovery Question',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: ansCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Recovery Answer',
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save PIN'),
-            ),
-          ],
+      builder: (ctx) => AlertDialog(
+        backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+        title: const Text('Remove 4-Digit PIN?'),
+        content: const Text(
+          'Personal/medical details and tag edits will no longer require a PIN.',
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: OfflineSosTheme.colorsOf(ctx).danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove PIN'),
+          ),
+        ],
       ),
     );
-
-    if (saved == true) {
-      final p = pinCtrl.text.trim();
-      if (!RegExp(r'^\d{4}$').hasMatch(p)) {
-        _showSnack('PIN must be exactly 4 digits');
-        return;
-      }
-      final a = ansCtrl.text.trim();
-      if (a.isEmpty) {
-        _showSnack('Please enter a recovery answer');
-        return;
-      }
-      await _settingsRepository.savePinAndRecovery(
-        pin: p,
-        question: selectedQ,
-        answer: a,
-      );
-      if (mounted) {
-        setState(() {
-          _pinCode = p;
-          _securityQuestion = selectedQ;
-          _securityAnswer = a;
-          _identityUnlocked = true;
-        });
-      }
-      _showSnack('4-digit PIN saved');
+    if (confirmed != true) return;
+    await _settingsRepository.clearPin();
+    if (mounted) {
+      setState(() {
+        _pinCode = null;
+        _securityAnswer = '';
+      });
     }
+    _showSnack('4-digit PIN removed');
   }
 
   Future<void> _openForgotPinDialog() async {
@@ -616,29 +890,32 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0E131F),
+        backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Reset PIN via Security Question'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              _securityQuestion,
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: ansCtrl,
-              decoration: const InputDecoration(labelText: 'Your Answer'),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: newPinCtrl,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              decoration: const InputDecoration(labelText: 'New 4-Digit PIN'),
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                _securityQuestion,
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ansCtrl,
+                decoration: const InputDecoration(labelText: 'Your Answer'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: newPinCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 4,
+                decoration: const InputDecoration(labelText: 'New 4-Digit PIN'),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -669,7 +946,6 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       if (mounted) {
         setState(() {
           _pinCode = np;
-          _identityUnlocked = true;
         });
       }
       _showSnack('PIN reset successful');
@@ -677,230 +953,101 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   }
 
   Future<void> _openEditOwnerAndDetailsDialog() async {
-    final unlocked = await _ensureIdentityUnlocked();
-    if (!unlocked) return;
-    if (!mounted) return;
+    final unlocked = await _ensureIdentityUnlocked(
+      reason: 'Enter PIN to edit your profile and medical records.',
+    );
+    if (!unlocked || !mounted) return;
 
-    final nameCtrl = TextEditingController(text: _savedDeviceName);
-    final medNameCtrl = TextEditingController(text: _medName);
-    final medPhoneCtrl = TextEditingController(text: _medPhone);
-    final medParentCtrl = TextEditingController(text: _medParentPhone);
-    final medAddrCtrl = TextEditingController(text: _medAddress);
-    final medIdNameCtrl = TextEditingController(text: _medIdName);
-    final medIdNumCtrl = TextEditingController(text: _medIdNumber);
-    final extras = _extraDetails
-        .map((e) => ExtraDetailEntry(label: e.label, value: e.value))
-        .toList();
+    final res = await showMedicalIdEditorScreen(
+      context,
+      deviceModel: _deviceModel,
+      initialDeviceName: _savedDeviceName,
+      initialFullName: _medName,
+      initialBloodGroup: _medBloodGroup,
+      initialAllergies: _medAllergies,
+      initialConditions: _medConditions,
+      initialMedications: _medMedications,
+      initialNotes: _medNotes,
+      initialPhone: _medPhone,
+      initialEmergencyPhone: _medParentPhone,
+      initialAddress: _medAddress,
+      initialIdType: _medIdName,
+      initialIdNumber: _medIdNumber,
+      initialExtras: _extraDetails,
+    );
+    if (res == null) return;
 
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF0E131F),
-          title: const Text('Edit Owner & Personal/Medical Info'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Device / Owner Display Name',
-                  ),
-                ),
-                TextField(
-                  controller: medNameCtrl,
-                  decoration: const InputDecoration(labelText: 'Full Name'),
-                ),
-                TextField(
-                  controller: medPhoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(labelText: 'Phone Number'),
-                ),
-                TextField(
-                  controller: medParentCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Emergency / Parent Phone',
-                  ),
-                ),
-                TextField(
-                  controller: medAddrCtrl,
-                  decoration: const InputDecoration(labelText: 'Address'),
-                ),
-                TextField(
-                  controller: medIdNameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ID Type (e.g. Blood Group / ID)',
-                  ),
-                ),
-                TextField(
-                  controller: medIdNumCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ID / Medical Note',
-                  ),
-                ),
-                const SizedBox(height: 10),
-                ...List.generate(extras.length, (i) {
-                  final lCtrl = TextEditingController(text: extras[i].label);
-                  final vCtrl = TextEditingController(text: extras[i].value);
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: lCtrl,
-                            decoration: const InputDecoration(
-                              hintText: 'Label',
-                            ),
-                            onChanged: (v) => extras[i] = ExtraDetailEntry(
-                              label: v,
-                              value: extras[i].value,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: TextField(
-                            controller: vCtrl,
-                            decoration: const InputDecoration(
-                              hintText: 'Value',
-                            ),
-                            onChanged: (v) => extras[i] = ExtraDetailEntry(
-                              label: extras[i].label,
-                              value: v,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () => setLocal(() => extras.removeAt(i)),
-                        ),
-                      ],
-                    ),
-                  );
-                }),
-                TextButton.icon(
-                  onPressed: () => setLocal(
-                    () => extras.add(
-                      const ExtraDetailEntry(label: '', value: ''),
-                    ),
-                  ),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('Add Extra Field'),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
+    final cleanName = res.deviceName.trim().isEmpty
+        ? ''
+        : _normalizeDeviceName(res.deviceName);
+    await _settingsRepository.saveOwnerAndPersonalDetails(
+      deviceName: cleanName,
+      medName: res.fullName,
+      medPhone: res.phone,
+      medParentPhone: res.emergencyPhone,
+      medAddress: res.address,
+      medIdName: res.idType,
+      medIdNumber: res.idNumber,
+      medBloodGroup: res.bloodGroup,
+      medAllergies: res.allergies,
+      medConditions: res.conditions,
+      medMedications: res.medications,
+      medNotes: res.notes,
+      extraDetails: res.extras,
     );
 
-    if (saved == true) {
-      final cleanName = _normalizeDeviceName(nameCtrl.text);
-      final cleanExtras = extras
-          .where((e) => e.label.trim().isNotEmpty || e.value.trim().isNotEmpty)
-          .map(
-            (e) =>
-                ExtraDetailEntry(label: e.label.trim(), value: e.value.trim()),
-          )
-          .toList();
-
-      await _settingsRepository.saveOwnerAndPersonalDetails(
-        deviceName: cleanName,
-        medName: medNameCtrl.text.trim(),
-        medPhone: medPhoneCtrl.text.trim(),
-        medParentPhone: medParentCtrl.text.trim(),
-        medAddress: medAddrCtrl.text.trim(),
-        medIdName: medIdNameCtrl.text.trim(),
-        medIdNumber: medIdNumCtrl.text.trim(),
-        extraDetails: cleanExtras,
-      );
-
-      if (mounted) {
-        setState(() {
-          _savedDeviceName = cleanName;
-          _medName = medNameCtrl.text.trim();
-          _medPhone = medPhoneCtrl.text.trim();
-          _medParentPhone = medParentCtrl.text.trim();
-          _medAddress = medAddrCtrl.text.trim();
-          _medIdName = medIdNameCtrl.text.trim();
-          _medIdNumber = medIdNumCtrl.text.trim();
-          _extraDetails
-            ..clear()
-            ..addAll(cleanExtras);
-        });
-      }
-      _showSnack('Identity & medical details updated');
-      if (_meshActive) {
-        await _requestPermissionsAndStartMesh();
-      }
+    if (mounted) {
+      setState(() {
+        _savedDeviceName = cleanName;
+        _medName = res.fullName;
+        _medPhone = res.phone;
+        _medParentPhone = res.emergencyPhone;
+        _medAddress = res.address;
+        _medIdName = res.idType;
+        _medIdNumber = res.idNumber;
+        _medBloodGroup = res.bloodGroup;
+        _medAllergies = res.allergies;
+        _medConditions = res.conditions;
+        _medMedications = res.medications;
+        _medNotes = res.notes;
+        _extraDetails
+          ..clear()
+          ..addAll(res.extras);
+      });
+    }
+    _showSnack('Identity & Medical ID saved');
+    if (_meshActive) {
+      await _requestPermissionsAndStartMesh();
     }
   }
 
   Future<void> _openEditGuardianDialog() async {
-    final unlocked = await _ensureIdentityUnlocked();
-    if (!unlocked) return;
-    if (!mounted) return;
-
-    final gNameCtrl = TextEditingController(text: _guardianName);
-    final gPhoneCtrl = TextEditingController(text: _guardianPhone);
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF0E131F),
-        title: const Text('Guardian Details'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: gNameCtrl,
-              decoration: const InputDecoration(labelText: 'Guardian Name'),
-            ),
-            TextField(
-              controller: gPhoneCtrl,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Guardian Phone'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
-          ),
-        ],
-      ),
+    final unlocked = await _ensureIdentityUnlocked(
+      reason: 'Enter PIN to edit emergency guardian contact.',
     );
+    if (!unlocked || !mounted) return;
 
-    if (saved == true) {
-      final gn = gNameCtrl.text.trim();
-      final gp = gPhoneCtrl.text.trim();
-      await _settingsRepository.saveGuardian(name: gn, phone: gp);
-      if (mounted) {
-        setState(() {
-          _guardianName = gn;
-          _guardianPhone = gp;
-        });
-      }
-      _showSnack('Guardian saved');
+    final res = await showGuardianBottomSheet(
+      context,
+      initialName: _guardianName,
+      initialPhone: _guardianPhone,
+      initialRelationship: _guardianRelationship,
+    );
+    if (res == null) return;
+
+    await _settingsRepository.saveGuardian(
+      name: res.name,
+      phone: res.phone,
+      relationship: res.relationship,
+    );
+    if (mounted) {
+      setState(() {
+        _guardianName = res.name;
+        _guardianPhone = res.phone;
+        _guardianRelationship = res.relationship;
+      });
     }
+    _showSnack('Guardian saved');
   }
 
   Future<void> _clearGuardian() async {
@@ -911,6 +1058,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       setState(() {
         _guardianName = '';
         _guardianPhone = '';
+        _guardianRelationship = '';
       });
     }
     _showSnack('Guardian removed');
@@ -928,12 +1076,19 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         _medAddress = '';
         _medIdName = '';
         _medIdNumber = '';
+        _medBloodGroup = '';
+        _medAllergies = '';
+        _medConditions = '';
+        _medMedications = '';
+        _medNotes = '';
         _extraDetails.clear();
       });
     }
     _showSnack('Personal/medical details cleared');
   }
 
+  // Verifies runtime permissions and hardware radios (Airplane Mode disables
+  // Bluetooth/Wi-Fi by default) before starting Nearby Connections.
   Future<void> _requestPermissionsAndStartMesh() async {
     try {
       if (Platform.isAndroid) {
@@ -945,10 +1100,59 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           Permission.locationWhenInUse,
           Permission.notification,
         ].request();
+
+        final btGranted =
+            await Permission.bluetoothScan.isGranted &&
+            await Permission.bluetoothConnect.isGranted &&
+            await Permission.bluetoothAdvertise.isGranted;
+        final locGranted = await Permission.locationWhenInUse.isGranted;
+        _bluetoothPermGranted = btGranted;
+        _locationPermGranted = locGranted;
+
+        if (!btGranted || !locGranted) {
+          if (mounted) {
+            setState(() {
+              _meshActive = false;
+              _meshDiagnosticHint =
+                  'Grant Nearby, Bluetooth & Location permissions for peer scanning.';
+            });
+          }
+          return;
+        }
+
+        final btService = await Permission.bluetooth.serviceStatus;
+        final locService = await Permission.locationWhenInUse.serviceStatus;
+        final btOff = btService == ServiceStatus.disabled;
+        final locOff = locService == ServiceStatus.disabled;
+        _bluetoothOn = !btOff;
+        _locationOn = !locOff;
+        if (mounted) setState(() {});
+
+        if (btOff || locOff) {
+          final hint = (btOff && locOff)
+              ? 'Bluetooth & Location are OFF. Turn both ON (Airplane mode can stay on) to scan peers.'
+              : btOff
+              ? 'Bluetooth is OFF (Airplane mode disables it). Turn ON Bluetooth & Wi-Fi to scan.'
+              : 'Location is OFF. Turn ON system Location for Android peer discovery.';
+          if (mounted) {
+            setState(() {
+              _meshActive = false;
+              _meshDiagnosticHint = hint;
+            });
+          }
+          return;
+        }
       }
       await _startMesh();
     } catch (e) {
       _log('Permission/mesh start error: $e');
+      if (mounted) {
+        setState(() {
+          _meshActive = false;
+          _meshDiagnosticHint =
+              'Could not start peer scanner. Check Bluetooth, Wi-Fi & Location.';
+        });
+      }
     }
   }
 
@@ -962,19 +1166,34 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           _connectedPeers[id] = label;
         },
       );
+      _log('Mesh cluster active ($localName)');
       if (mounted) {
-        setState(() => _meshActive = true);
+        setState(() {
+          _meshActive = true;
+          _meshDiagnosticHint = null;
+        });
       }
       await _syncForegroundServiceState();
       await _syncMeshAlertsToPeer();
     } catch (e) {
       _log('startMesh error: $e');
-      if (mounted) setState(() => _meshActive = false);
+      final errText = e.toString();
+      final isRadioErr =
+          errText.contains('8007') || errText.contains('STATUS_RADIO_ERROR');
+      if (mounted) {
+        setState(() {
+          _meshActive = false;
+          _meshDiagnosticHint = isRadioErr
+              ? 'Radio error (8007): Enable BOTH Bluetooth & Wi-Fi (Airplane Mode can stay ON), then tap Retry.'
+              : 'Nearby discovery blocked — ensure Bluetooth, Wi-Fi & Location are ON.';
+        });
+      }
     }
   }
 
   void _handlePeerConnected(String endpointId, String peerLabel) {
     if (!mounted) return;
+    _log('Peer connected: $peerLabel ($endpointId)');
     setState(() {
       _connectedPeers[endpointId] = peerLabel;
       _meshActive = true;
@@ -985,6 +1204,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   void _handlePeerDisconnected(String endpointId) {
     if (!mounted) return;
+    final lostLabel = _connectedPeers[endpointId] ?? endpointId;
+    _log('Peer disconnected: $lostLabel');
+    _syncedIdsPerPeer.remove(endpointId);
     setState(() {
       _connectedPeers.remove(endpointId);
       if (_selectedTargetPeerId == endpointId) {
@@ -996,11 +1218,11 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   void _handleIncomingBytes(String senderEndpointId, Uint8List bytes) {
     try {
-      final incoming = SosMessage.fromBytes(bytes);
-      if (incoming == null || incoming.messageId.isEmpty) return;
+      final rawIncoming = SosMessage.fromBytes(bytes);
+      if (rawIncoming == null || rawIncoming.messageId.isEmpty) return;
 
       final decision = MeshRouter.evaluateIncoming(
-        message: incoming,
+        message: rawIncoming,
         localDisplayIdentity: _effectiveDisplayName(),
         fallbackNodeId: _fallbackNodeId,
         connectedPeerCount: _connectedPeers.length,
@@ -1015,15 +1237,27 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         return;
       }
 
-      _seenIds.add(incoming.messageId);
+      _seenIds.add(rawIncoming.messageId);
+      _syncedIdsPerPeer
+          .putIfAbsent(senderEndpointId, () => <String>{})
+          .add(rawIncoming.messageId);
 
       if (decision.shouldDeliverLocally) {
-        _allMessages.insert(0, incoming);
+        final localPacket = rawIncoming.copyWith(
+          deliveryStatus: rawIncoming.hopCount > 0
+              ? 'Relayed · H${rawIncoming.hopCount}'
+              : 'Received',
+        );
+        _allMessages.insert(0, localPacket);
+        if (_mainTab != 1) {
+          _unreadMessageIds.add(localPacket.messageId);
+        }
+        _log('Delivered packet ${localPacket.category} from ${localPacket.senderNode}');
         if (mounted) setState(() {});
         unawaited(_saveMessages());
         unawaited(
           _notificationService.showForIncomingMessage(
-            message: incoming,
+            message: localPacket,
             notifMode: _notifMode,
           ),
         );
@@ -1045,15 +1279,27 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   Future<int> _relayToConnectedPeers(
     SosMessage msg, {
     String? excludeEndpointId,
+    bool skipAlreadySynced = false,
   }) async {
-    final payloadBytes = msg.toBytes();
-    final targets = _connectedPeers.keys
-        .where((id) => id != excludeEndpointId)
-        .toList();
+    final wireMsg = msg.copyWith(
+      deliveryStatus: msg.isDirect ? 'Direct' : 'Mesh',
+    );
+    final payloadBytes = wireMsg.toBytes();
+    final targets = _connectedPeers.keys.where((id) {
+      if (id == excludeEndpointId) return false;
+      if (skipAlreadySynced &&
+          (_syncedIdsPerPeer[id]?.contains(msg.messageId) ?? false)) {
+        return false;
+      }
+      return true;
+    }).toList();
     int successCount = 0;
     for (final peerId in targets) {
       try {
         await _meshService.sendBytes(peerId, payloadBytes);
+        _syncedIdsPerPeer
+            .putIfAbsent(peerId, () => <String>{})
+            .add(msg.messageId);
         successCount++;
       } catch (e) {
         _log('Relay send error to $peerId: $e');
@@ -1065,6 +1311,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   Future<void> _syncMeshAlertsToPeer() async {
     if (_connectedPeers.isEmpty) return;
     final items = _allMessages.take(25).toList();
+    bool updatedQueued = false;
     for (final msg in items) {
       final prepared = MeshRouter.preparePeerSyncForward(
         message: msg,
@@ -1072,16 +1319,42 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         deletedIds: _deletedIds,
       );
       if (prepared != null) {
-        await _relayToConnectedPeers(prepared);
+        final sent = await _relayToConnectedPeers(
+          prepared,
+          skipAlreadySynced: true,
+        );
+        if (sent > 0 && msg.deliveryStatus.startsWith('Queued')) {
+          final idx = _allMessages.indexWhere(
+            (m) => m.messageId == msg.messageId,
+          );
+          if (idx >= 0) {
+            _allMessages[idx] = msg.copyWith(
+              deliveryStatus: 'Synced ($sent peer${sent == 1 ? '' : 's'})',
+            );
+            updatedQueued = true;
+          }
+        }
       }
+    }
+    if (updatedQueued) {
+      if (mounted) setState(() {});
+      await _saveMessages();
     }
   }
 
   String _buildMedicalSummary() {
     final parts = <String>[];
     if (_medName.isNotEmpty) parts.add('Name: $_medName');
+    if (_medBloodGroup.isNotEmpty) parts.add('Blood: $_medBloodGroup');
+    if (_medAllergies.isNotEmpty) parts.add('Allergies: $_medAllergies');
+    if (_medConditions.isNotEmpty) parts.add('Conditions: $_medConditions');
+    if (_medMedications.isNotEmpty) parts.add('Meds: $_medMedications');
+    if (_medNotes.isNotEmpty) parts.add('Notes: $_medNotes');
     if (_medPhone.isNotEmpty) parts.add('Phone: $_medPhone');
     if (_medParentPhone.isNotEmpty) parts.add('Emergency: $_medParentPhone');
+    if (_guardianName.isNotEmpty || _guardianPhone.isNotEmpty) {
+      parts.add('Guardian: $_guardianName $_guardianPhone'.trim());
+    }
     if (_medAddress.isNotEmpty) parts.add('Addr: $_medAddress');
     if (_medIdName.isNotEmpty || _medIdNumber.isNotEmpty) {
       parts.add('ID: $_medIdName $_medIdNumber'.trim());
@@ -1103,22 +1376,21 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
     try {
       final tag = _tagFor(_selectedTagName);
-      final customText = _msgCtrl.text.trim();
       final isAlert = _isAlertTag(tag.name);
 
       final baseParts = <String>[];
       if (tag.defaultValue != null && tag.defaultValue!.trim().isNotEmpty) {
         baseParts.add(tag.defaultValue!.trim());
       }
-      if (customText.isNotEmpty) {
-        baseParts.add(customText);
-      }
       if (tag.isMedical) {
         final med = _buildMedicalSummary();
         if (med.isNotEmpty) baseParts.add(med);
       }
       if (baseParts.isEmpty) {
-        baseParts.add('${tag.name} alert');
+        baseParts.add('${tag.name} ${isAlert ? 'Emergency' : 'Update'}');
+      }
+      if (isAlert) {
+        unawaited(HapticFeedback.heavyImpact());
       }
 
       String? locStr;
@@ -1169,23 +1441,11 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         timestamp: now.toIso8601String(),
         isDirect: useDirect,
         targetNode: targetPeerLabel,
-        deliveryStatus: useDirect ? 'Sending Direct...' : 'Broadcasting...',
+        deliveryStatus: useDirect ? 'Direct' : 'Mesh',
       );
 
       _seenIds.add(msg.messageId);
       _allMessages.insert(0, msg);
-      _msgCtrl.clear();
-
-      final hh = now.hour.toString().padLeft(2, '0');
-      final mm = now.minute.toString().padLeft(2, '0');
-
-      if (mounted) {
-        setState(() {
-          _lastSendTimeLabel = useDirect
-              ? 'Direct sent to $targetPeerLabel at $hh:$mm'
-              : 'Broadcast at $hh:$mm';
-        });
-      }
 
       int relayedCount = 0;
       bool directSent = false;
@@ -1194,6 +1454,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       if (useDirect && _selectedTargetPeerId != null) {
         try {
           await _meshService.sendBytes(_selectedTargetPeerId!, payloadBytes);
+          _syncedIdsPerPeer
+              .putIfAbsent(_selectedTargetPeerId!, () => <String>{})
+              .add(msg.messageId);
           directSent = true;
         } catch (e) {
           _log('Direct send failed: $e');
@@ -1206,11 +1469,11 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       if (useDirect) {
         statusText = directSent
             ? 'Delivered to $targetPeerLabel'
-            : 'Direct Send Failed';
+            : 'Queued ($targetPeerLabel offline)';
       } else {
         statusText = relayedCount > 0
-            ? 'Relayed to $relayedCount peer${relayedCount == 1 ? '' : 's'}'
-            : 'Queued (0 peers reachable)';
+            ? 'Relayed ($relayedCount)'
+            : 'Queued (0 peers)';
       }
 
       final idx = _allMessages.indexWhere((m) => m.messageId == msg.messageId);
@@ -1230,115 +1493,227 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
-  Future<void> _openSlotPicker(int slotIdx) async {
-    final available = _allAvailableTags();
-    final picked = await showDialog<String>(
+  Future<void> _openSlotPicker(int gridIdx) async {
+    final editableIdx = gridIdx - 2;
+    if (editableIdx < 0 || editableIdx >= _editableHomeSlots.length) return;
+    final previousTag = _editableHomeSlots[editableIdx];
+    final available = _allAvailableTags()
+        .where((t) => !t.isFixed)
+        .toList();
+
+    final picked = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFF0E131F),
-        title: Text('Choose Tag for Slot ${slotIdx + 1}'),
-        children: available
-            .map(
-              (t) => SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, t.name),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final colors = OfflineSosTheme.colorsOf(ctx);
+        return DraggableScrollableSheet(
+          initialChildSize: 0.65,
+          minChildSize: 0.4,
+          maxChildSize: 0.88,
+          expand: false,
+          builder: (ctx, scrollCtrl) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
                 child: Row(
                   children: [
-                    Icon(t.icon, size: 18, color: t.color),
-                    const SizedBox(width: 10),
-                    Text(t.name),
+                    Icon(
+                      Icons.swap_horiz_rounded,
+                      size: 20,
+                      color: colors.accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Select Tag for Slot ${editableIdx + 3}',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            )
-            .toList(),
-      ),
+              Divider(height: 1, color: colors.borderSubtle),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                  itemCount: available.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (_, i) {
+                    final t = available[i];
+                    final tint = colors.readableTagColor(t.color);
+                    final isCurrentSlot = t.name == previousTag;
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(
+                          color: isCurrentSlot ? tint : colors.borderSubtle,
+                          width: isCurrentSlot ? 1.5 : 1,
+                        ),
+                      ),
+                      tileColor: colors.surfaceInput,
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: colors.solidTint(tint, 0.18),
+                        ),
+                        child: Icon(t.icon, size: 19, color: tint),
+                      ),
+                      title: Text(
+                        t.name,
+                        style: TextStyle(
+                          color: colors.textPrimary,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      subtitle: Text(
+                        t.defaultValue?.isNotEmpty == true
+                            ? t.defaultValue!
+                            : t.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Edit preset message',
+                            icon: Icon(
+                              Icons.edit_outlined,
+                              size: 18,
+                              color: colors.textMuted,
+                            ),
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _openAddOrEditTagDialog(existing: t);
+                            },
+                          ),
+                          Icon(
+                            isCurrentSlot
+                                ? Icons.check_circle_rounded
+                                : Icons.add_circle_outline_rounded,
+                            size: 19,
+                            color: isCurrentSlot ? tint : colors.textMuted,
+                          ),
+                        ],
+                      ),
+                      onTap: () => Navigator.pop(ctx, t.name),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
-    if (picked != null && slotIdx >= 0 && slotIdx < _editableHomeSlots.length) {
+    if (picked != null) {
       final updated = List<String>.from(_editableHomeSlots);
-      updated[slotIdx] = picked;
+      updated[editableIdx] = picked;
       await _settingsRepository.saveSlotTags(updated);
-      if (mounted) setState(() => _editableHomeSlots = updated);
+      if (mounted) {
+        setState(() {
+          _editableHomeSlots = updated;
+          if (_selectedTagName == previousTag) {
+            _selectedTagName = picked;
+          }
+        });
+      }
     }
-  }
-
-  Future<void> _openDirectDeviceMenu() async {
-    if (_connectedPeers.isEmpty) {
-      _showSnack('No connected mesh peers nearby');
-      return;
-    }
-    final picked = await showDialog<String?>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFF0E131F),
-        title: const Text('Select Direct Peer'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, null),
-            child: const Text('Broadcast to Mesh (All Peers)'),
-          ),
-          ..._connectedPeers.entries.map(
-            (e) => SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, e.key),
-              child: Text('${e.value} (${e.key})'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    setState(() => _selectedTargetPeerId = picked);
   }
 
   Future<void> _openFilterMenu() async {
     final tags = _allAvailableTags().map((t) => t.name).toList();
     final temp = Set<String>.from(_selectedFilterTags);
 
-    final applied = await showDialog<bool>(
+    final applied = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF0E131F),
-          title: const Text('Filter by Tags'),
-          content: SingleChildScrollView(
+        builder: (ctx, setLocal) {
+          final colors = OfflineSosTheme.colorsOf(ctx);
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: tags
-                  .map(
-                    (name) => CheckboxListTile(
-                      value: temp.contains(name),
-                      title: Text(name),
-                      onChanged: (v) {
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: 19, color: colors.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Filter Feed by Tags',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w800,
+                          color: colors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        temp.clear();
+                        Navigator.pop(ctx, true);
+                      },
+                      child: const Text('Clear'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: tags.map((name) {
+                    final sel = temp.contains(name);
+                    return FilterChip(
+                      label: Text(name),
+                      selected: sel,
+                      onSelected: (v) {
                         setLocal(() {
-                          if (v == true) {
+                          if (v) {
                             temp.add(name);
                           } else {
                             temp.remove(name);
                           }
                         });
                       },
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: colors.accent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
                     ),
-                  )
-                  .toList(),
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text(
+                    'Apply Tag Filter',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                temp.clear();
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Clear'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Apply'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
@@ -1349,7 +1724,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   Future<void> _openCategoryArchiveSheet() async {
     final activeForSubTab = _allMessages
-        .where((m) => !m.isArchived && m.isAlertItem == (_messagesSubTab == 1))
+        .where((m) => !m.isArchived && _messageIsAlert(m) == (_messagesSubTab == 1))
         .toList();
     final counts = <String, int>{};
     for (final m in activeForSubTab) {
@@ -1357,20 +1732,64 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
     if (counts.isEmpty) return;
 
-    final chosenCat = await showDialog<String>(
+    final chosenCat = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        backgroundColor: const Color(0xFF0E131F),
-        title: const Text('Archive Entire Category'),
-        children: counts.entries
-            .map(
-              (e) => SimpleDialogOption(
-                onPressed: () => Navigator.pop(ctx, e.key),
-                child: Text('${e.key} (${e.value})'),
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final colors = OfflineSosTheme.colorsOf(ctx);
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Archive Entire Category',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: colors.textPrimary,
+                ),
               ),
-            )
-            .toList(),
-      ),
+              const SizedBox(height: 10),
+              ...counts.entries.map((e) {
+                final t = _tagFor(e.key);
+                final tint = colors.readableTagColor(t.color);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: colors.borderSubtle),
+                    ),
+                    tileColor: colors.surfaceInput,
+                    leading: CircleAvatar(
+                      backgroundColor: colors.solidTint(t.color, 0.18),
+                      child: Icon(t.icon, size: 18, color: tint),
+                    ),
+                    title: Text(
+                      e.key,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    trailing: Text(
+                      '${e.value} item${e.value == 1 ? '' : 's'}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    onTap: () => Navigator.pop(ctx, e.key),
+                  ),
+                );
+              }),
+            ],
+          ),
+        );
+      },
     );
 
     if (chosenCat != null) {
@@ -1390,6 +1809,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       }
     }
     _selectedMessageIds.removeAll(idSet);
+    _unreadMessageIds.removeAll(idSet);
     if (mounted) setState(() {});
     await _saveMessages();
   }
@@ -1419,17 +1839,212 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
     _selectedMessageIds.remove(messageId);
     _selectedArchiveIds.remove(messageId);
+    _unreadMessageIds.remove(messageId);
     if (mounted) setState(() {});
     await _saveMessages();
   }
 
-  Future<void> _openAddOrEditTagDialog({MeshTagItem? existing}) async {
-    final unlocked = await _ensureIdentityUnlocked();
-    if (!unlocked) return;
-    if (!mounted) return;
+  Future<void> _confirmAndDeleteMessages(Iterable<String> ids) async {
+    final targetSet = ids.toSet();
+    if (targetSet.isEmpty) return;
+    final unlocked = await _ensureIdentityUnlocked(
+      reason: 'Enter PIN to permanently delete stored packets.',
+    );
+    if (!unlocked || !mounted) return;
+    final count = targetSet.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+        title: Text(
+          count == 1
+              ? 'Delete Message Permanently?'
+              : 'Delete $count Messages Permanently?',
+        ),
+        content: const Text(
+          'Deleted messages are blocked from re-appearing on this device.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: OfflineSosTheme.colorsOf(ctx).danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _permanentlyDeleteMessageIds(targetSet);
+      _showSnack(
+        count == 1 ? 'Message permanently deleted' : '$count messages deleted',
+      );
+    }
+  }
 
+  Future<void> _copyMessageGps(SosMessage item) async {
+    if (item.lat == null || item.lng == null) return;
+    final coords =
+        '${item.lat!.toStringAsFixed(5)}, ${item.lng!.toStringAsFixed(5)}';
+    await Clipboard.setData(ClipboardData(text: coords));
+    _showSnack('GPS copied: $coords');
+  }
+
+  void _replyToMessage(SosMessage item) {
+    String? matchedPeerId;
+    for (final entry in _connectedPeers.entries) {
+      if (entry.value.toLowerCase() == item.senderNode.toLowerCase()) {
+        matchedPeerId = entry.key;
+        break;
+      }
+    }
+    setState(() {
+      _selectedTargetPeerId = matchedPeerId;
+      _mainTab = 1;
+      _messagesSubTab = 0;
+    });
+    if (matchedPeerId != null) {
+      _showSnack('Direct reply to ${item.senderNode}');
+    } else {
+      _showSnack(
+        '${item.senderNode} offline — replying to mesh chat',
+      );
+    }
+  }
+
+  Future<void> _sendQuickChat(
+    String text, {
+    String? peerId,
+    bool attachLocation = false,
+  }) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+
+    double? lat;
+    double? lng;
+    String finalText = clean;
+    if (attachLocation) {
+      final pos = await _locationService.fetchCurrentOrFallback(
+        cachedFallback: _lastPosition,
+      );
+      if (pos != null) {
+        _lastPosition = pos;
+        lat = pos.latitude;
+        lng = pos.longitude;
+        finalText =
+            '$clean [GPS ${pos.latitude.toStringAsFixed(5)}, ${pos.longitude.toStringAsFixed(5)}]';
+      }
+    }
+
+    final now = DateTime.now();
+    final useDirect =
+        peerId != null && _connectedPeers.containsKey(peerId);
+    final targetLabel = useDirect ? _connectedPeers[peerId] : null;
+    final msg = SosMessage(
+      messageId:
+          '${now.microsecondsSinceEpoch}_${_fallbackNodeId}_${_allMessages.length}',
+      senderNode: _effectiveDisplayName(),
+      senderRole: 'Owner',
+      category: 'Chat',
+      routeAsAlert: false,
+      text: finalText,
+      includesLocation: lat != null && lng != null,
+      lat: lat,
+      lng: lng,
+      hopCount: 0,
+      timestamp: now.toIso8601String(),
+      isDirect: useDirect,
+      targetNode: targetLabel,
+      deliveryStatus: useDirect ? 'Direct' : 'Mesh',
+    );
+
+    _seenIds.add(msg.messageId);
+    _allMessages.insert(0, msg);
+    if (mounted) setState(() {});
+
+    int relayedCount = 0;
+    bool directSent = false;
+    final wireBytes = msg.toBytes();
+    if (useDirect) {
+      try {
+        await _meshService.sendBytes(peerId, wireBytes);
+        _syncedIdsPerPeer
+            .putIfAbsent(peerId, () => <String>{})
+            .add(msg.messageId);
+        directSent = true;
+      } catch (e) {
+        _log('Direct chat failed: $e');
+      }
+    } else {
+      relayedCount = await _relayToConnectedPeers(msg);
+    }
+
+    final statusText = useDirect
+        ? (directSent
+              ? 'Delivered to $targetLabel'
+              : 'Queued ($targetLabel offline)')
+        : (relayedCount > 0 ? 'Relayed ($relayedCount)' : 'Queued (0 peers)');
+
+    final idx = _allMessages.indexWhere((m) => m.messageId == msg.messageId);
+    if (idx >= 0) {
+      _allMessages[idx] = msg.copyWith(deliveryStatus: statusText);
+    }
+    await _saveMessages();
+    if (mounted) setState(() {});
+  }
+
+  Future<bool> _requirePinForCustomRouting() async {
+    if (_hasPinSet()) {
+      return _ensureIdentityUnlocked(
+        reason: 'Enter your 4-digit PIN to switch Alert / Chat routing for custom tags.',
+      );
+    }
+    final wantSetPin = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+        ),
+        title: const Text('PIN Required'),
+        content: const Text(
+          'Custom tags default to Chat. Set a 4-digit PIN first to switch custom tags between Alert and Chat.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Set PIN'),
+          ),
+        ],
+      ),
+    );
+    if (wantSetPin == true && mounted) {
+      await _openSetOrChangePinDialog();
+      if (_hasPinSet() && mounted) {
+        return _ensureIdentityUnlocked(
+          reason: 'Enter your 4-digit PIN to confirm custom tag routing.',
+        );
+      }
+    }
+    return false;
+  }
+
+  Future<void> _openAddOrEditTagDialog({MeshTagItem? existing}) async {
     final isBuiltIn =
         existing != null && _builtInTags.any((b) => b.name == existing.name);
+    final builtInBase = isBuiltIn
+        ? _builtInTags.firstWhere((b) => b.name == existing.name)
+        : null;
     final existingCustom = existing == null || isBuiltIn
         ? null
         : _customTagEntries.cast<CustomTagEntry?>().firstWhere(
@@ -1437,63 +2052,323 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             orElse: () => null,
           );
 
+    if (!isBuiltIn && existing != null) {
+      final unlocked = await _ensureIdentityUnlocked(
+        reason: 'Enter PIN to edit custom tag presets.',
+      );
+      if (!unlocked || !mounted) return;
+    }
+
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final defCtrl = TextEditingController(
       text: existingCustom?.value ?? existing?.defaultValue ?? '',
     );
     bool isAlert = existing != null ? _isAlertTag(existing.name) : false;
+    final presetChoices = builtInBase?.presetMessages ?? const <String>[];
 
-    final saved = await showDialog<bool>(
+    final saved = await showModalBottomSheet<bool>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: const Color(0xFF0E131F),
-          title: Text(
-            existing == null ? 'Add Custom Tag' : 'Edit ${existing.name}',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!isBuiltIn)
+        builder: (ctx, setLocal) {
+          final c = OfflineSosTheme.colorsOf(ctx);
+          final routeColor = isAlert ? c.accent : c.info;
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          existing == null
+                              ? 'New Custom Tag'
+                              : 'Edit ${existing.name}',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.solidTint(routeColor, 0.16),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: c.solidBorder(routeColor, 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              isAlert
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.forum_rounded,
+                              size: 13.5,
+                              color: routeColor,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              isAlert ? 'Alert' : 'Chat',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: routeColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (!isBuiltIn) ...[
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Tag Name',
+                        filled: true,
+                        fillColor: c.surfaceInput,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (presetChoices.isNotEmpty) ...[
+                    Text(
+                      'QUICK PRESET MESSAGES',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.6,
+                        color: c.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ...presetChoices.map((preset) {
+                      final isChosen = defCtrl.text.trim() == preset;
+                      final accent = isBuiltIn && builtInBase != null
+                          ? c.readableTagColor(builtInBase.color)
+                          : c.accent;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () {
+                            defCtrl.text = preset;
+                            setLocal(() {});
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isChosen
+                                  ? c.solidTint(accent, 0.16)
+                                  : c.surfaceSecondary,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isChosen ? accent : c.borderSubtle,
+                                width: isChosen ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isChosen
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  size: 17,
+                                  color: isChosen ? accent : c.textMuted,
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    preset,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: isChosen
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 8),
+                  ],
                   TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Tag Name'),
+                    controller: defCtrl,
+                    maxLines: 3,
+                    minLines: 1,
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: InputDecoration(
+                      labelText: 'Selected Preset Message (Sent on Tap)',
+                      hintText: 'Message sent automatically with this tag',
+                      filled: true,
+                      fillColor: c.surfaceInput,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
                   ),
-                TextField(
-                  controller: defCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Default Broadcast Text (Optional)',
+                  if (isBuiltIn && builtInBase != null)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () {
+                          defCtrl.text = builtInBase.defaultValue ?? '';
+                          setLocal(() {});
+                        },
+                        child: const Text('Restore Original'),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  if (isBuiltIn)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: c.borderSubtle),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.lock_outline_rounded,
+                            size: 16,
+                            color: routeColor,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              isAlert
+                                  ? 'Important tag · always sent as an Alert.'
+                                  : 'Status tag · always sent in Chat.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Material(
+                      color: c.surfaceSecondary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: c.borderSubtle),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 4,
+                        ),
+                        child: SwitchListTile(
+                          value: isAlert,
+                          contentPadding: EdgeInsets.zero,
+                          secondary: Icon(
+                            Icons.lock_outline_rounded,
+                            size: 18,
+                            color: isAlert ? c.accent : c.info,
+                          ),
+                          title: const Text(
+                            'Send as Emergency Alert (PIN)',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            isAlert
+                                ? 'Routed to Alerts · tap to revert to Chat'
+                                : 'Defaults to Chat · requires PIN to enable Alert',
+                            style: TextStyle(fontSize: 11.5, color: c.textMuted),
+                          ),
+                          onChanged: (v) async {
+                            final ok = await _requirePinForCustomRouting();
+                            if (!ok || !ctx.mounted) return;
+                            setLocal(() => isAlert = v);
+                          },
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx, false),
+                          child: const Text('Cancel'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: ElevatedButton(
+                          onPressed: () => Navigator.pop(ctx, true),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: c.accent,
+                            foregroundColor: Colors.white,
+                          ),
+                          child: const Text('Save Tag'),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                SwitchListTile(
-                  value: isAlert,
-                  title: const Text('Route to Alerts tab'),
-                  onChanged: (v) => setLocal(() => isAlert = v),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Save'),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
 
     if (saved != true) return;
 
     if (isBuiltIn) {
-      _tagAlertOverrides[existing.name] = isAlert;
+      _tagAlertOverrides.remove(existing.name);
+      final editedText = defCtrl.text.trim();
+      if (builtInBase != null &&
+          editedText == (builtInBase.defaultValue ?? '')) {
+        _tagDefaultTextOverrides.remove(existing.name);
+      } else {
+        _tagDefaultTextOverrides[existing.name] = editedText;
+      }
       await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
+      await _settingsRepository.saveTagDefaultTextMap(
+        _tagDefaultTextOverrides,
+      );
       if (mounted) setState(() {});
+      _showSnack('${existing.name} preset saved');
       return;
     }
 
@@ -1520,6 +2395,18 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     await _settingsRepository.saveCustomTags(_customTagEntries);
     await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
     if (mounted) setState(() {});
+    _showSnack('$cleanName saved (${isAlert ? 'Alert' : 'Chat'})');
+  }
+
+  Future<void> _resetTagPresets() async {
+    final unlocked = await _ensureIdentityUnlocked();
+    if (!unlocked || !mounted) return;
+    _tagAlertOverrides.clear();
+    _tagDefaultTextOverrides.clear();
+    await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
+    await _settingsRepository.saveTagDefaultTextMap(_tagDefaultTextOverrides);
+    if (mounted) setState(() {});
+    _showSnack('Tag presets and alert routing restored to defaults');
   }
 
   Future<void> _deleteCustomTag(MeshTagItem tag) async {
@@ -1527,12 +2414,78 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     if (!unlocked) return;
     _customTagEntries.removeWhere((c) => c.name == tag.name);
     _tagAlertOverrides.remove(tag.name);
+    _tagDefaultTextOverrides.remove(tag.name);
     if (_selectedTagName == tag.name) {
       _selectedTagName = 'SOS';
     }
     await _settingsRepository.saveCustomTags(_customTagEntries);
     await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
+    await _settingsRepository.saveTagDefaultTextMap(_tagDefaultTextOverrides);
     if (mounted) setState(() {});
+  }
+
+  int _computeStorageBytes() {
+    try {
+      final msgJson = jsonEncode(_allMessages.map((e) => e.toJson()).toList());
+      final deletedJson = jsonEncode(_deletedIds.toList());
+      return utf8.encode(msgJson).length + utf8.encode(deletedJson).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<void> _openDiagnosticsScreen() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MeshDiagnosticsScreen(
+          localNodeName: _effectiveDisplayName(),
+          fallbackNodeId: _fallbackNodeId,
+          deviceModel: _deviceModel,
+          meshActive: _meshActive,
+          diagnosticHint: _meshDiagnosticHint,
+          connectedPeers: Map<String, String>.from(_connectedPeers),
+          discoveredCount: _meshService.discoveredCount,
+          allMessages: List<SosMessage>.from(_allMessages),
+          duplicatesDropped: _duplicatesDropped,
+          storageBytes: _computeStorageBytes(),
+          backgroundModeEnabled: _backgroundModeEnabled,
+          bluetoothOn: _bluetoothOn,
+          locationOn: _locationOn,
+          hasLocationFix: _lastPosition != null,
+          diagnosticEvents: List<String>.from(_diagnosticEvents),
+          onRestartMesh: _restartMeshSession,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _requestBatteryOptimization() async {
+    try {
+      if (Platform.isAndroid) {
+        final status = await Permission.ignoreBatteryOptimizations.request();
+        _log('Battery optimization exemption: $status');
+        _showSnack(
+          status.isGranted
+              ? 'Unrestricted background battery enabled'
+              : 'Open system battery settings to allow background mesh',
+        );
+        return;
+      }
+    } catch (e) {
+      _log('Battery optimization error: $e');
+    }
+    _showSnack('Background service runs via system power settings');
+  }
+
+  Future<void> _openPermissionsSettings() async {
+    try {
+      final opened = await openAppSettings();
+      if (!opened && mounted) {
+        _showSnack('Open Android App Info to manage permissions');
+      }
+    } catch (_) {
+      _showSnack('Permissions controlled via system App Info');
+    }
   }
 
   Widget _buildEntryCard(
@@ -1541,171 +2494,81 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     bool allowArchiveSelection = false,
     bool showMessageSelection = false,
     int repeatCount = 1,
+    VoidCallback? onArchiveGroup,
   }) {
-    final tag = _tagFor(item.category);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final selected = allowArchiveSelection
         ? _selectedArchiveIds.contains(item.messageId)
         : _selectedMessageIds.contains(item.messageId);
 
-    final dt = item.parsedTime.toLocal();
-    final timeLabel =
-        '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0E131F),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: selected ? const Color(0xFF38BDF8) : Colors.white12,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (showMessageSelection || allowArchiveSelection)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Checkbox(
-                value: selected,
-                onChanged: (v) {
-                  setState(() {
-                    if (allowArchiveSelection) {
-                      if (v == true) {
-                        _selectedArchiveIds.add(item.messageId);
-                      } else {
-                        _selectedArchiveIds.remove(item.messageId);
-                      }
-                    } else {
-                      if (v == true) {
-                        _selectedMessageIds.add(item.messageId);
-                      } else {
-                        _selectedMessageIds.remove(item.messageId);
-                      }
-                    }
-                  });
-                },
-              ),
-            ),
-          Icon(tag.icon, size: 18, color: tag.color),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.senderNode,
-                        style: TextStyle(
-                          fontSize: 12.5 * scale,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    if (repeatCount > 1) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1A2338),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '×$repeatCount',
-                          style: TextStyle(
-                            fontSize: 10.5 * scale,
-                            color: const Color(0xFF38BDF8),
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      '$timeLabel • H${item.hopCount} • ${item.deliveryStatus}',
-                      style: TextStyle(
-                        fontSize: 11 * scale,
-                        color: Colors.white54,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  item.text,
-                  style: TextStyle(fontSize: 13 * scale, color: Colors.white),
-                ),
-              ],
-            ),
-          ),
-          if (allowArchiveSelection) ...[
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _toggleArchiveItem(item.messageId, archive: false),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(
-                  Icons.unarchive_rounded,
-                  size: 18,
-                  color: Color(0xFF38BDF8),
-                ),
-              ),
-            ),
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _permanentlyDeleteMessageIds([item.messageId]),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(
-                  Icons.delete_outline_rounded,
-                  size: 18,
-                  color: Color(0xFFFF453A),
-                ),
-              ),
-            ),
-          ] else
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _toggleArchiveItem(item.messageId, archive: true),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4),
-                child: Icon(
-                  Icons.archive_outlined,
-                  size: 17,
-                  color: Colors.white60,
-                ),
-              ),
-            ),
-        ],
-      ),
+    final localName = _effectiveDisplayName();
+    return MessageEntryCard(
+      item: item,
+      tag: _tagFor(item.category),
+      scale: scale,
+      isDark: isDark,
+      isOutgoing: item.senderNode == localName,
+      isUnread: _unreadMessageIds.contains(item.messageId),
+      selected: selected,
+      allowArchiveSelection: allowArchiveSelection,
+      showMessageSelection: showMessageSelection,
+      selectionModeActive: allowArchiveSelection
+          ? _selectedArchiveIds.isNotEmpty
+          : _selectedMessageIds.isNotEmpty,
+      repeatCount: repeatCount,
+      autoDeleteDays: _autoDeleteDays,
+      onMarkRead: () {
+        if (_unreadMessageIds.remove(item.messageId) && mounted) {
+          setState(() {});
+        }
+      },
+      onSelectChanged: (v) {
+        setState(() {
+          if (allowArchiveSelection) {
+            if (v == true) {
+              _selectedArchiveIds.add(item.messageId);
+            } else {
+              _selectedArchiveIds.remove(item.messageId);
+            }
+          } else {
+            if (v == true) {
+              _selectedMessageIds.add(item.messageId);
+            } else {
+              _selectedMessageIds.remove(item.messageId);
+            }
+          }
+        });
+      },
+      onArchive:
+          onArchiveGroup ??
+          () => _toggleArchiveItem(item.messageId, archive: true),
+      onUnarchive: () => _toggleArchiveItem(item.messageId, archive: false),
+      onDeletePermanent: () => _confirmAndDeleteMessages([item.messageId]),
+      onCopyGps: item.includesLocation && item.lat != null && item.lng != null
+          ? () => _copyMessageGps(item)
+          : null,
+      onReply: !allowArchiveSelection && item.senderNode != _effectiveDisplayName()
+          ? () => _replyToMessage(item)
+          : null,
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final colors = OfflineSosTheme.colorsOf(context);
+    final isDark = widget.isDark;
     final scale = _textScale;
     final bottomInset = MediaQuery.of(context).padding.bottom;
 
     final activeAlertsList = _allMessages
-        .where((m) => !m.isArchived && m.isAlertItem)
+        .where((m) => !m.isArchived && _messageIsAlert(m))
         .toList();
     final activeMessagesList = _allMessages
-        .where((m) => !m.isArchived && !m.isAlertItem)
+        .where((m) => !m.isArchived && !_messageIsAlert(m))
         .toList();
     final archivedItems = _allMessages.where((m) => m.isArchived).toList();
 
-    final titles = [
-      'Offline SOS Mesh',
-      'Mesh Feed',
-      'Archive',
-      'Identity & Medical',
-      'Settings',
-    ];
+    final storageBytes = _computeStorageBytes();
 
     Widget currentBody;
     switch (_mainTab) {
@@ -1713,28 +2576,26 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         currentBody = EmergencyTabView(
           scale: scale,
           bottomInset: bottomInset,
+          localNodeName: _effectiveDisplayName(),
           activeTag: _tagFor(_selectedTagName),
           tiles: _emergencyGridTiles(),
           selectedTagName: _selectedTagName,
-          selectedTargetPeerId: _selectedTargetPeerId,
           connectedPeers: _connectedPeers,
+          discoveredCount: _meshService.discoveredCount,
           meshActive: _meshActive,
+          meshDiagnosticHint: _meshDiagnosticHint,
           sending: _sending,
-          lastSendTimeLabel: _lastSendTimeLabel,
-          messageController: _msgCtrl,
+          bluetoothAllowed: _bluetoothPermGranted && _bluetoothOn,
+          locationAllowed: _locationPermGranted && _locationOn,
+          onOpenDiagnostics: _openDiagnosticsScreen,
+          onOpenPermissions: _openPermissionsSettings,
           onSelectTag: (name) => setState(() => _selectedTagName = name),
           onOpenSlotPicker: _openSlotPicker,
-          onOpenDirectDeviceMenu: _openDirectDeviceMenu,
-          onClearDirectTarget: () =>
-              setState(() => _selectedTargetPeerId = null),
-          onSend:
-              ({
-                required bool attachLocation,
-                required bool forceMeshBroadcast,
-              }) => _sendSos(
-                attachLocation: attachLocation,
-                forceMeshBroadcast: forceMeshBroadcast,
-              ),
+          onRetryMesh: _restartMeshSession,
+          onSend: () => _sendSos(
+            attachLocation: true,
+            forceMeshBroadcast: true,
+          ),
         );
         break;
       case 1:
@@ -1746,11 +2607,24 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           activeMessagesList: activeMessagesList,
           selectedFilterTags: _selectedFilterTags,
           selectedMessageIds: _selectedMessageIds,
+          unreadIds: _unreadMessageIds,
+          connectedPeers: _connectedPeers,
+          selectedTargetPeerId: _selectedTargetPeerId,
+          onSelectDirectPeer: (peerId) =>
+              setState(() => _selectedTargetPeerId = peerId),
+          onSendDirectChat: (txt, {peerId, attachLocation = false}) =>
+              _sendQuickChat(
+                txt,
+                peerId: peerId,
+                attachLocation: attachLocation,
+              ),
+          onRescanMesh: _restartMeshSession,
           tagFor: _tagFor,
           buildEntryCard: _buildEntryCard,
           onSubTabChanged: (sub) => setState(() => _messagesSubTab = sub),
           onOpenFilterMenu: _openFilterMenu,
           onOpenCategoryArchiveSheet: _openCategoryArchiveSheet,
+          onMarkAllRead: () => setState(() => _unreadMessageIds.clear()),
           onToggleSelectAllVisible: (visible) {
             setState(() {
               final allSel = visible.every(
@@ -1778,9 +2652,16 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           retentionOptions: _retentionOptions,
           archivedItems: archivedItems,
           selectedArchiveIds: _selectedArchiveIds,
+          totalStoredCount: _allMessages.length,
+          storageBytes: storageBytes,
+          unreadIds: _unreadMessageIds,
           tagFor: _tagFor,
           buildEntryCard: _buildEntryCard,
           onChangeRetentionDays: (days) async {
+            final unlocked = await _ensureIdentityUnlocked(
+              reason: 'Enter PIN to change archive retention.',
+            );
+            if (!unlocked) return;
             setState(() => _autoDeleteDays = days);
             await _saveMessages();
             await _sweepExpiredArchives();
@@ -1798,7 +2679,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             });
           },
           onRestoreArchiveIds: _restoreArchiveIds,
-          onDeleteArchiveIds: _permanentlyDeleteMessageIds,
+          onDeleteArchiveIds: _confirmAndDeleteMessages,
+          onClearAllArchive: () => _confirmAndDeleteMessages(
+            archivedItems.map((m) => m.messageId),
+          ),
         );
         break;
       case 3:
@@ -1806,21 +2690,36 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           scale: scale,
           bottomInset: bottomInset,
           pinCode: _pinCode,
-          identityUnlocked: _identityUnlocked,
           effectiveDisplayName: _effectiveDisplayName(),
+          deviceModel: _deviceModel,
           fallbackNodeId: _fallbackNodeId,
           savedDeviceName: _savedDeviceName,
           guardianName: _guardianName,
           guardianPhone: _guardianPhone,
+          guardianRelationship: _guardianRelationship,
           medName: _medName,
           medPhone: _medPhone,
           medParentPhone: _medParentPhone,
           medAddress: _medAddress,
           medIdName: _medIdName,
           medIdNumber: _medIdNumber,
+          medBloodGroup: _medBloodGroup,
+          medAllergies: _medAllergies,
+          medConditions: _medConditions,
+          medMedications: _medMedications,
+          medNotes: _medNotes,
           extraDetails: _extraDetails,
+          avatarIndex: _avatarIndex,
+          onChangeAvatar: (idx) async {
+            setState(() => _avatarIndex = idx);
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setInt(_prefAvatarIndex, idx);
+          },
           onSetOrChangePin: _openSetOrChangePinDialog,
-          onLockNow: () => setState(() => _identityUnlocked = false),
+          onVerifyPin: () => _ensureIdentityUnlocked(
+            reason: 'Enter PIN to view medical & guardian details.',
+          ),
+          onRemovePin: _removePin,
           onForgotPin: _openForgotPinDialog,
           onEditOwnerAndDetails: _openEditOwnerAndDetailsDialog,
           onEditGuardian: _openEditGuardianDialog,
@@ -1832,17 +2731,44 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         currentBody = SettingsTabView(
           scale: scale,
           bottomInset: bottomInset,
+          isDark: isDark,
+          onToggleTheme: widget.onToggleTheme,
           notifMode: _notifMode,
           backgroundModeEnabled: _backgroundModeEnabled,
           textScale: _textScale,
           allTags: _allAvailableTags(),
           builtInTagNames: _builtInTags.map((b) => b.name).toList(),
           isAlertTag: _isAlertTag,
+          effectiveDisplayName: _effectiveDisplayName(),
+          connectedPeers: _connectedPeers,
+          discoveredCount: _meshService.discoveredCount,
+          meshActive: _meshActive,
+          meshDiagnosticHint: _meshDiagnosticHint,
+          storedMessageCount: _allMessages.length,
+          storageBytes: storageBytes,
+          duplicatesDropped: _duplicatesDropped,
+          diagnosticEvents: List<String>.from(_diagnosticEvents),
+          onOpenDiagnostics: _openDiagnosticsScreen,
+          onRestartMesh: _restartMeshSession,
+          onOpenPermissions: _openPermissionsSettings,
+          onRequestBatteryOptimization: _requestBatteryOptimization,
           onChangeNotifMode: (mode) async {
+            if (mode == 'off') {
+              final unlocked = await _ensureIdentityUnlocked(
+                reason: 'Enter PIN to mute incoming SOS notifications.',
+              );
+              if (!unlocked) return;
+            }
             setState(() => _notifMode = mode);
             await _settingsRepository.saveNotifMode(mode);
           },
           onToggleBackgroundMode: (val) async {
+            if (!val) {
+              final unlocked = await _ensureIdentityUnlocked(
+                reason: 'Enter PIN to turn off background SOS monitoring.',
+              );
+              if (!unlocked) return;
+            }
             setState(() => _backgroundModeEnabled = val);
             await _settingsRepository.saveBackgroundMode(val);
             await _syncForegroundServiceState();
@@ -1860,69 +2786,220 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             await prefs.setDouble(_prefTextScale, rounded);
           },
           onSetTagAlertOverride: (tagName, value) async {
+            if (_isBuiltInTagName(tagName)) return;
+            final unlocked = await _requirePinForCustomRouting();
+            if (!unlocked) return;
             _tagAlertOverrides[tagName] = value;
+            final idx = _customTagEntries.indexWhere((c) => c.name == tagName);
+            if (idx >= 0) {
+              _customTagEntries[idx] = _customTagEntries[idx].copyWith(
+                sendAsAlert: value,
+              );
+              await _settingsRepository.saveCustomTags(_customTagEntries);
+            }
             await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
             if (mounted) setState(() {});
           },
           onEditTag: (tag) => _openAddOrEditTagDialog(existing: tag),
           onDeleteCustomTag: _deleteCustomTag,
           onAddCustomTag: () => _openAddOrEditTagDialog(),
+          onResetTagPresets: _resetTagPresets,
         );
         break;
     }
 
+    final navItems = [
+      (icon: Icons.crisis_alert_rounded, label: 'SOS', badgeCount: 0),
+      (
+        icon: Icons.forum_rounded,
+        label: 'Feed',
+        badgeCount: _unreadMessageIds.length,
+      ),
+      (icon: Icons.archive_rounded, label: 'Archive', badgeCount: 0),
+      (icon: Icons.badge_rounded, label: 'Identity', badgeCount: 0),
+      (icon: Icons.settings_rounded, label: 'Settings', badgeCount: 0),
+    ];
+
     return Scaffold(
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A0E17),
-        title: Text(
-          titles[_mainTab],
-          style: TextStyle(fontSize: 16 * scale, fontWeight: FontWeight.bold),
-        ),
-        actions: [
-          if (_duplicatesDropped > 0)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Text(
-                  'Dedup: $_duplicatesDropped',
-                  style: TextStyle(fontSize: 11 * scale, color: Colors.white54),
+        titleSpacing: 14,
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.asset(
+                'assets/icon/app_icon.png',
+                width: 34,
+                height: 34,
+                cacheWidth: 96,
+                cacheHeight: 96,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: colors.accent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.sos_rounded,
+                    size: 19,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Offline SOS',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 17 * scale,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          _buildHeaderCircleButton(
+            colors: colors,
+            tooltip: 'Reload / Rescan Mesh',
+            onPressed: _reloading ? null : _restartMeshSession,
+            child: _reloading
+                ? const SizedBox(
+                    width: 17,
+                    height: 17,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Icon(
+                    Icons.refresh_rounded,
+                    size: 19,
+                    color: colors.textPrimary,
+                  ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: _buildHeaderCircleButton(
+              colors: colors,
+              tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+              onPressed: widget.onToggleTheme,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                transitionBuilder: (child, anim) => RotationTransition(
+                  turns: Tween<double>(begin: 0.75, end: 1.0).animate(anim),
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                  key: ValueKey<bool>(isDark),
+                  size: 19,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
       body: currentBody,
-      bottomNavigationBar: BottomNavigationBar(
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: const Color(0xFF0A0E17),
-        selectedItemColor: const Color(0xFFFF2D55),
-        unselectedItemColor: Colors.white54,
-        currentIndex: _mainTab,
-        onTap: (idx) {
-          if (_mainTab == 3 && idx != 3 && _hasPinSet()) {
-            _identityUnlocked = false;
-          }
-          setState(() => _mainTab = idx);
-        },
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.sos_rounded), label: 'SOS'),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.forum_rounded),
-            label: 'Feed',
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: colors.border),
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.archive_rounded),
-            label: 'Archive',
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: List.generate(navItems.length, (idx) {
+              final item = navItems[idx];
+              final selected = _mainTab == idx;
+              return Tooltip(
+                message: item.label,
+                child: Semantics(
+                  label: item.label,
+                  button: true,
+                  selected: selected,
+                  child: InkWell(
+                    key: ValueKey<String>(
+                      'nav_tab_${item.label.toLowerCase()}',
+                    ),
+                    borderRadius: BorderRadius.circular(24),
+                    onTap: () {
+                      if (idx == 1) {
+                        _unreadMessageIds.clear();
+                      }
+                      setState(() => _mainTab = idx);
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      width: 46,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected ? colors.accent : Colors.transparent,
+                      ),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          Icon(
+                            item.icon,
+                            size: 22,
+                            color: selected ? Colors.white : colors.textMuted,
+                          ),
+                          if (item.badgeCount > 0 && !selected)
+                            Positioned(
+                              top: 7,
+                              right: 8,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: colors.danger,
+                                  border: Border.all(
+                                    color: colors.surface,
+                                    width: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }),
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.badge_rounded),
-            label: 'Identity',
-          ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.settings_rounded),
-            label: 'Settings',
-          ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeaderCircleButton({
+    required OfflineSosColors colors,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    required Widget child,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: colors.surfaceElevated,
+        shape: CircleBorder(side: BorderSide(color: colors.border)),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onPressed,
+          child: SizedBox(width: 38, height: 38, child: Center(child: child)),
+        ),
       ),
     );
   }

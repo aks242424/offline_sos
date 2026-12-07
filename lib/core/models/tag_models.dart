@@ -58,6 +58,7 @@ class MeshTagItem {
   final bool isMedical;
   final bool isLocation;
   final bool sendAsAlert;
+  final List<String> presetMessages;
 
   const MeshTagItem({
     required this.name,
@@ -70,6 +71,7 @@ class MeshTagItem {
     this.isMedical = false,
     this.isLocation = false,
     this.sendAsAlert = false,
+    this.presetMessages = const [],
   });
 
   MeshTagItem copyWith({
@@ -83,6 +85,7 @@ class MeshTagItem {
     bool? isMedical,
     bool? isLocation,
     bool? sendAsAlert,
+    List<String>? presetMessages,
   }) {
     return MeshTagItem(
       name: name ?? this.name,
@@ -95,6 +98,7 @@ class MeshTagItem {
       isMedical: isMedical ?? this.isMedical,
       isLocation: isLocation ?? this.isLocation,
       sendAsAlert: sendAsAlert ?? this.sendAsAlert,
+      presetMessages: presetMessages ?? this.presetMessages,
     );
   }
 }

@@ -27,6 +27,8 @@ abstract class MeshStorageRepository {
     required int autoDeleteDays,
   });
 
+  /// Persists deleted message IDs as tombstones so periodic peer syncs do not
+  /// re-deliver messages the user has permanently deleted.
   Future<void> recordTombstonesAndPurge({
     required Iterable<String> newlyDeletedIds,
     required List<SosMessage> remainingMessages,
@@ -90,6 +92,8 @@ class PrefsMeshStorageRepository implements MeshStorageRepository {
   }
 
   @override
+  /// Persists deleted message IDs as tombstones so periodic peer syncs do not
+  /// re-deliver messages the user has permanently deleted.
   Future<void> recordTombstonesAndPurge({
     required Iterable<String> newlyDeletedIds,
     required List<SosMessage> remainingMessages,

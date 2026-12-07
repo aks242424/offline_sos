@@ -11,17 +11,26 @@ class MeshSettingsSnapshot {
   final String securityAnswer;
   final String guardianName;
   final String guardianPhone;
+  final String guardianRelationship;
   final String medName;
   final String medPhone;
   final String medParentPhone;
   final String medAddress;
   final String medIdName;
   final String medIdNumber;
+  final String medBloodGroup;
+  final String medAllergies;
+  final String medConditions;
+  final String medMedications;
+  final String medNotes;
   final List<String> editableHomeSlots;
   final String notifMode;
   final bool backgroundModeEnabled;
+  final String feedAlertTheme;
+  final String feedChatTheme;
   final List<CustomTagEntry> customTagEntries;
   final Map<String, bool> tagAlertOverrides;
+  final Map<String, String> tagDefaultTextOverrides;
   final List<ExtraDetailEntry> extraDetails;
 
   const MeshSettingsSnapshot({
@@ -31,17 +40,26 @@ class MeshSettingsSnapshot {
     required this.securityAnswer,
     required this.guardianName,
     required this.guardianPhone,
+    this.guardianRelationship = '',
     required this.medName,
     required this.medPhone,
     required this.medParentPhone,
     required this.medAddress,
     required this.medIdName,
     required this.medIdNumber,
+    required this.medBloodGroup,
+    required this.medAllergies,
+    required this.medConditions,
+    this.medMedications = '',
+    this.medNotes = '',
     required this.editableHomeSlots,
     required this.notifMode,
     required this.backgroundModeEnabled,
+    this.feedAlertTheme = 'crimson',
+    this.feedChatTheme = 'ocean',
     required this.customTagEntries,
     required this.tagAlertOverrides,
+    required this.tagDefaultTextOverrides,
     required this.extraDetails,
   });
 }
@@ -54,20 +72,31 @@ class PrefsSettingsRepository {
   static const String _prefCustomTagEntries =
       'offline_sos_custom_tag_entries_v20';
   static const String _prefTagAlertMap = 'offline_sos_tag_alert_map_v20';
+  static const String _prefTagDefaultTextMap =
+      'offline_sos_tag_default_text_map_v1';
   static const String _prefSlotTags = 'offline_sos_slot_tags_v20';
   static const String _prefExtraDetails = 'offline_sos_extra_details_v20';
   static const String _prefGuardianName =
       'offline_sos_single_guardian_name_v20';
   static const String _prefGuardianPhone =
       'offline_sos_single_guardian_phone_v20';
+  static const String _prefGuardianRelationship =
+      'offline_sos_single_guardian_rel_v1';
   static const String _prefMedName = 'offline_sos_med_name_v20';
   static const String _prefMedPhone = 'offline_sos_med_phone_v20';
   static const String _prefMedParentPhone = 'offline_sos_med_parent_phone_v20';
   static const String _prefMedAddress = 'offline_sos_med_address_v20';
   static const String _prefMedIdName = 'offline_sos_med_id_name_v20';
   static const String _prefMedIdNumber = 'offline_sos_med_id_number_v20';
+  static const String _prefMedBloodGroup = 'offline_sos_med_blood_group_v1';
+  static const String _prefMedAllergies = 'offline_sos_med_allergies_v1';
+  static const String _prefMedConditions = 'offline_sos_med_conditions_v1';
+  static const String _prefMedMedications = 'offline_sos_med_medications_v1';
+  static const String _prefMedNotes = 'offline_sos_med_notes_v1';
   static const String _prefNotifMode = 'offline_sos_notif_mode_v21';
   static const String _prefBackgroundMode = 'offline_sos_bg_mode_v21';
+  static const String _prefFeedAlertTheme = 'offline_sos_feed_alert_theme_v1';
+  static const String _prefFeedChatTheme = 'offline_sos_feed_chat_theme_v1';
 
   Future<MeshSettingsSnapshot> loadSettings({
     required List<String> allowedSecurityQuestions,
@@ -82,13 +111,17 @@ class PrefsSettingsRepository {
     final savedTagList =
         prefs.getStringList(_prefCustomTagEntries) ?? const <String>[];
     final rawAlertMap = prefs.getString(_prefTagAlertMap);
+    final rawDefaultTextMap = prefs.getString(_prefTagDefaultTextMap);
     final savedSlots = prefs.getStringList(_prefSlotTags);
     final savedExtraList =
         prefs.getStringList(_prefExtraDetails) ?? const <String>[];
     final savedGName = prefs.getString(_prefGuardianName) ?? '';
     final savedGPhone = prefs.getString(_prefGuardianPhone) ?? '';
+    final savedGRel = prefs.getString(_prefGuardianRelationship) ?? '';
     final savedNotif = prefs.getString(_prefNotifMode) ?? 'both';
     final savedBg = prefs.getBool(_prefBackgroundMode) ?? true;
+    final savedAlertTheme = prefs.getString(_prefFeedAlertTheme) ?? 'crimson';
+    final savedChatTheme = prefs.getString(_prefFeedChatTheme) ?? 'ocean';
 
     final parsedTags = <CustomTagEntry>[];
     for (final raw in savedTagList) {
@@ -108,6 +141,20 @@ class PrefsSettingsRepository {
         if (decoded is Map<String, dynamic>) {
           for (final e in decoded.entries) {
             if (e.value is bool) parsedAlertMap[e.key] = e.value as bool;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final parsedDefaultTextMap = <String, String>{};
+    if (rawDefaultTextMap != null && rawDefaultTextMap.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawDefaultTextMap);
+        if (decoded is Map<String, dynamic>) {
+          for (final e in decoded.entries) {
+            if (e.value is String) {
+              parsedDefaultTextMap[e.key] = e.value as String;
+            }
           }
         }
       } catch (_) {}
@@ -138,12 +185,18 @@ class PrefsSettingsRepository {
       securityAnswer: savedA,
       guardianName: savedGName,
       guardianPhone: savedGPhone,
+      guardianRelationship: savedGRel,
       medName: prefs.getString(_prefMedName) ?? '',
       medPhone: prefs.getString(_prefMedPhone) ?? '',
       medParentPhone: prefs.getString(_prefMedParentPhone) ?? '',
       medAddress: prefs.getString(_prefMedAddress) ?? '',
       medIdName: prefs.getString(_prefMedIdName) ?? '',
       medIdNumber: prefs.getString(_prefMedIdNumber) ?? '',
+      medBloodGroup: prefs.getString(_prefMedBloodGroup) ?? '',
+      medAllergies: prefs.getString(_prefMedAllergies) ?? '',
+      medConditions: prefs.getString(_prefMedConditions) ?? '',
+      medMedications: prefs.getString(_prefMedMedications) ?? '',
+      medNotes: prefs.getString(_prefMedNotes) ?? '',
       editableHomeSlots: (savedSlots != null && savedSlots.length >= 4)
           ? savedSlots.take(4).toList()
           : List<String>.from(defaultHomeSlots),
@@ -151,8 +204,11 @@ class PrefsSettingsRepository {
           ? savedNotif
           : 'both',
       backgroundModeEnabled: savedBg,
+      feedAlertTheme: savedAlertTheme,
+      feedChatTheme: savedChatTheme,
       customTagEntries: parsedTags,
       tagAlertOverrides: parsedAlertMap,
+      tagDefaultTextOverrides: parsedDefaultTextMap,
       extraDetails: parsedExtras,
     );
   }
@@ -167,6 +223,16 @@ class PrefsSettingsRepository {
     await prefs.setBool(_prefBackgroundMode, enabled);
   }
 
+  Future<void> saveFeedAlertTheme(String themeId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefFeedAlertTheme, themeId);
+  }
+
+  Future<void> saveFeedChatTheme(String themeId) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefFeedChatTheme, themeId);
+  }
+
   Future<void> saveSlotTags(List<String> slots) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_prefSlotTags, slots);
@@ -175,6 +241,11 @@ class PrefsSettingsRepository {
   Future<void> saveTagAlertMap(Map<String, bool> map) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefTagAlertMap, jsonEncode(map));
+  }
+
+  Future<void> saveTagDefaultTextMap(Map<String, String> map) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_prefTagDefaultTextMap, jsonEncode(map));
   }
 
   Future<void> saveCustomTags(List<CustomTagEntry> tags) async {
@@ -205,6 +276,12 @@ class PrefsSettingsRepository {
     await prefs.setString(_prefPinCode, newPin);
   }
 
+  Future<void> clearPin() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_prefPinCode);
+    await prefs.remove(_prefSecAnswer);
+  }
+
   Future<void> saveOwnerAndPersonalDetails({
     required String deviceName,
     required String medName,
@@ -213,6 +290,11 @@ class PrefsSettingsRepository {
     required String medAddress,
     required String medIdName,
     required String medIdNumber,
+    required String medBloodGroup,
+    required String medAllergies,
+    required String medConditions,
+    String medMedications = '',
+    String medNotes = '',
     required List<ExtraDetailEntry> extraDetails,
   }) async {
     final prefs = await SharedPreferences.getInstance();
@@ -223,6 +305,11 @@ class PrefsSettingsRepository {
     await prefs.setString(_prefMedAddress, medAddress);
     await prefs.setString(_prefMedIdName, medIdName);
     await prefs.setString(_prefMedIdNumber, medIdNumber);
+    await prefs.setString(_prefMedBloodGroup, medBloodGroup);
+    await prefs.setString(_prefMedAllergies, medAllergies);
+    await prefs.setString(_prefMedConditions, medConditions);
+    await prefs.setString(_prefMedMedications, medMedications);
+    await prefs.setString(_prefMedNotes, medNotes);
     await saveExtraDetails(extraDetails);
   }
 
@@ -234,21 +321,29 @@ class PrefsSettingsRepository {
     await prefs.remove(_prefMedAddress);
     await prefs.remove(_prefMedIdName);
     await prefs.remove(_prefMedIdNumber);
+    await prefs.remove(_prefMedBloodGroup);
+    await prefs.remove(_prefMedAllergies);
+    await prefs.remove(_prefMedConditions);
+    await prefs.remove(_prefMedMedications);
+    await prefs.remove(_prefMedNotes);
     await prefs.remove(_prefExtraDetails);
   }
 
   Future<void> saveGuardian({
     required String name,
     required String phone,
+    String relationship = '',
   }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_prefGuardianName, name);
     await prefs.setString(_prefGuardianPhone, phone);
+    await prefs.setString(_prefGuardianRelationship, relationship);
   }
 
   Future<void> clearGuardian() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_prefGuardianName);
     await prefs.remove(_prefGuardianPhone);
+    await prefs.remove(_prefGuardianRelationship);
   }
 }
