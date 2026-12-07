@@ -10,22 +10,20 @@ Offline SOS is a Flutter application for communicating during emergencies when i
 
 ## Screenshots
 
-Captured from the running app on an Android 13 device. The interface may vary slightly by device and Android version.
+These six screenshots show the SOS, Alerts, Chats, Archive, Identity, and Settings sections, captured from the running app on a physical Android 13 device. The Alerts, Chats, and Archive views are filtered, and device/profile values are obscured, to avoid publishing personal message, location, or medical data. The interface may vary slightly by device and Android version.
 
 <table>
   <tr>
     <td align="center"><img src="assets/screenshots/sos.png" alt="Offline SOS emergency screen" width="220"><br><strong>SOS</strong></td>
-    <td align="center"><img src="assets/screenshots/alerts.png" alt="Offline SOS alerts feed with mock alert messages" width="220"><br><strong>Alerts</strong></td>
-    <td align="center"><img src="assets/screenshots/chats.png" alt="Offline SOS chat feed with mock chat messages" width="220"><br><strong>Chats</strong></td>
+    <td align="center"><img src="assets/screenshots/alerts.png" alt="Offline SOS alerts feed with a tag filter applied" width="220"><br><strong>Alerts</strong></td>
+    <td align="center"><img src="assets/screenshots/chats.png" alt="Offline SOS chat feed and message composer" width="220"><br><strong>Chats</strong></td>
   </tr>
   <tr>
-    <td align="center"><img src="assets/screenshots/archive.png" alt="Offline SOS archive screen" width="220"><br><strong>Archive</strong></td>
-    <td align="center"><img src="assets/screenshots/identity.png" alt="Offline SOS identity and medical information screen" width="220"><br><strong>Identity</strong></td>
+    <td align="center"><img src="assets/screenshots/archive.png" alt="Offline SOS Archive Vault with right-aligned totals" width="220"><br><strong>Archive</strong></td>
+    <td align="center"><img src="assets/screenshots/identity.png" alt="Offline SOS identity screen with private profile values obscured" width="220"><br><strong>Identity</strong></td>
     <td align="center"><img src="assets/screenshots/settings.png" alt="Offline SOS settings screen" width="220"><br><strong>Settings</strong></td>
   </tr>
 </table>
-
-The Alerts and Chats screenshots use mock message content.
 
 ## Key Features
 
@@ -38,33 +36,36 @@ The Alerts and Chats screenshots use mock message content.
 - **Direct messaging:** Select a discovered peer and send a message to that node.
 - **Location sharing:** Attach current or cached GPS coordinates to supported broadcasts.
 - **Alerts and chat feed:** Separate alert and message views with tag filtering.
-- **Archive management:** Archive, restore, permanently delete, and automatically expire older archived messages.
+- **Archive Vault:** Review message and archive totals, storage usage, and category breakdowns; bulk-select, restore, delete, and configure retention.
 - **PIN protection:** Lock personal information and sensitive actions with a 4-digit PIN and security-question recovery.
 - **Identity and medical profile:** Store a display name, contact details, guardian information, and extra medical fields.
 - **Background operation:** Optional Android foreground service keeps mesh monitoring active.
 - **Notifications:** Choose alerts only, messages only, both, or muted.
 - **Local settings:** Theme, text scale, date/time formats, notification mode, tag routing, and feed themes are saved on the device.
-- **Mesh diagnostics:** Inspect peer, discovery, delivery, storage, and relay state.
+- **Mesh diagnostics:** Inspect peer, discovery, delivery, storage, and relay state, with recent diagnostic events stored locally.
 
 ## How It Works
 
 1. Nearby devices advertise and discover each other using the Nearby Connections plugin.
-2. One device creates a payload from the user's tag, text, identity, optional location, and routing metadata.
+2. The sender creates an alert, check-in, or chat message with a tag and optional location.
 3. Direct messages are sent only to the selected peer. Broadcast messages are delivered locally and may be relayed.
 4. `MeshRouter` drops duplicates and deleted/tombstoned messages, limits hop count, and decides whether the message belongs in the local feed.
 5. Message history, archive state, deleted IDs, identity fields, and settings are persisted with `SharedPreferences`.
 
 The maximum relay hop limit is dynamically calculated from message priority and peer count. The router supports 3–7 hops.
 
-## App Tabs
+## App Sections
 
-| Tab | Purpose |
+| Section | Purpose |
 | --- | --- |
 | **SOS** | Broadcast emergencies, select tags/preset messages, configure quick-action slots, and choose direct peers |
-| **Feed** | View alerts and chat messages, filter content, and archive or select multiple entries |
+| **Alerts** | View and filter broadcast alerts |
+| **Chats** | View chat messages and communicate with nearby peers |
 | **Archive** | Restore or permanently remove archived messages and configure retention |
 | **Identity** | Manage personal, medical, guardian, and PIN-protected details |
 | **Settings** | Configure notifications, background operation, theme, text scale, formats, permissions, tags, and diagnostics |
+
+Alerts and Chats are separate views within the shared feed area of the app.
 
 ## Project Structure
 
@@ -159,7 +160,7 @@ flutter build apk --debug
 flutter build apk --release --split-per-abi
 ```
 
-This creates architecture-specific APKs in `build/app/outputs/flutter-apk/`, including arm64, arm, and x86_64 variants where supported.
+This creates architecture-specific APKs in `build/app/outputs/flutter-apk/`, named `Offline-SOS-v<version>-<abi>.apk` for supported ABIs.
 
 ### Single release APK
 
@@ -170,7 +171,7 @@ flutter build apk --release
 The universal APK is generated at:
 
 ```text
-build/app/outputs/flutter-apk/app-release.apk
+build/app/outputs/flutter-apk/Offline-SOS-v1.1.0-universal.apk
 ```
 
 ### Android App Bundle
