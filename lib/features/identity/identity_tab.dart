@@ -95,8 +95,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
     super.initState();
     _localAvatarSeed =
         widget.avatarIndex ??
-        ((widget.fallbackNodeId.hashCode ^
-                    widget.effectiveDisplayName.hashCode)
+        ((widget.fallbackNodeId.hashCode ^ widget.effectiveDisplayName.hashCode)
                 .abs() %
             _NodeGraphicAvatar.variants.length);
   }
@@ -164,9 +163,8 @@ class _IdentityTabViewState extends State<IdentityTabView> {
   ) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Copied $label: $text')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('Copied $label: $text')));
   }
 
   String _formatDurationLabel(int seconds) {
@@ -342,10 +340,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
               ),
               ListTile(
                 leading: Icon(Icons.no_encryption_outlined, color: c.danger),
-                title: Text(
-                  'Remove PIN',
-                  style: TextStyle(color: c.danger),
-                ),
+                title: Text('Remove PIN', style: TextStyle(color: c.danger)),
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onRemovePin();
@@ -365,6 +360,10 @@ class _IdentityTabViewState extends State<IdentityTabView> {
     final hasGuardian =
         widget.guardianName.isNotEmpty || widget.guardianPhone.isNotEmpty;
     final usingCustomName = widget.savedDeviceName.trim().isNotEmpty;
+    final hasMedicalFooterActions =
+        (!_hideSensitive && _hasExpandableFields) ||
+        (_hasPinSet && _protectedRevealed) ||
+        (!_hideSensitive && _hasMedicalFields);
 
     final basicRows = <Widget>[
       if (widget.medName.isNotEmpty)
@@ -435,11 +434,8 @@ class _IdentityTabViewState extends State<IdentityTabView> {
             value: widget.medParentPhone,
             iconColor: c.warning,
             scale: s,
-            onCopy: () => _copyText(
-              context,
-              widget.medParentPhone,
-              'Emergency Phone',
-            ),
+            onCopy: () =>
+                _copyText(context, widget.medParentPhone, 'Emergency Phone'),
           ),
         if (widget.medIdName.isNotEmpty || widget.medIdNumber.isNotEmpty)
           _GroupedDetailRow(
@@ -598,11 +594,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
               IconButton(
                 tooltip: 'Shuffle Avatar',
                 onPressed: _shuffleAvatar,
-                icon: Icon(
-                  Icons.shuffle_rounded,
-                  size: 18,
-                  color: c.textMuted,
-                ),
+                icon: Icon(Icons.shuffle_rounded, size: 18, color: c.textMuted),
               ),
               IconButton(
                 tooltip: 'Copy Node ID',
@@ -631,7 +623,9 @@ class _IdentityTabViewState extends State<IdentityTabView> {
           child: Row(
             children: [
               Icon(
-                _hasPinSet ? Icons.verified_user_rounded : Icons.shield_outlined,
+                _hasPinSet
+                    ? Icons.verified_user_rounded
+                    : Icons.shield_outlined,
                 size: 20,
                 color: _hasPinSet ? c.success : c.info,
               ),
@@ -652,10 +646,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                       _hasPinSet
                           ? 'Asked before sensitive actions'
                           : 'Protect records & settings with a 4-digit PIN',
-                      style: TextStyle(
-                        fontSize: 11 * s,
-                        color: c.textMuted,
-                      ),
+                      style: TextStyle(fontSize: 11 * s, color: c.textMuted),
                     ),
                   ],
                 ),
@@ -697,57 +688,88 @@ class _IdentityTabViewState extends State<IdentityTabView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(15, 13, 15, 10),
+                padding: const EdgeInsets.fromLTRB(15, 11, 10, 10),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.medical_information_rounded,
-                      size: 20,
-                      color: c.accent,
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: c.solidTint(c.danger, 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.medical_information_rounded,
+                        size: 19,
+                        color: c.danger,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        'Emergency Medical ID',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15 * s,
-                          fontWeight: FontWeight.w800,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (!_hideSensitive && widget.medBloodGroup.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.solidTint(c.danger, 0.16),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.bloodtype_rounded,
-                              size: 14,
-                              color: c.danger,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Emergency Medical ID',
+                            style: TextStyle(
+                              fontSize: 15 * s,
+                              fontWeight: FontWeight.w800,
+                              color: c.textPrimary,
                             ),
-                            const SizedBox(width: 4),
-                            Text(
-                              widget.medBloodGroup,
-                              style: TextStyle(
-                                fontSize: 13 * s,
-                                fontWeight: FontWeight.w900,
-                                color: c.danger,
+                          ),
+                          if (!_hideSensitive &&
+                              widget.medBloodGroup.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              key: const ValueKey<String>(
+                                'identity_medical_blood_group_badge',
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.solidTint(c.danger, 0.16),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.bloodtype_rounded,
+                                    size: 14,
+                                    color: c.danger,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    widget.medBloodGroup,
+                                    style: TextStyle(
+                                      fontSize: 13 * s,
+                                      fontWeight: FontWeight.w900,
+                                      color: c.danger,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
-                        ),
+                        ],
                       ),
+                    ),
+                    TextButton.icon(
+                      key: const ValueKey<String>('identity_medical_edit'),
+                      onPressed: widget.onEditOwnerAndDetails,
+                      style: TextButton.styleFrom(
+                        foregroundColor: c.danger,
+                        backgroundColor: c.solidTint(c.danger, 0.12),
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      icon: const Icon(Icons.edit_rounded, size: 15),
+                      label: const Text('Edit'),
+                    ),
                   ],
                 ),
               ),
@@ -759,11 +781,7 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                       for (int i = 0; i < basicRows.length; i++) ...[
                         basicRows[i],
                         if (i < basicRows.length - 1)
-                          Divider(
-                            height: 1,
-                            indent: 48,
-                            color: c.borderSubtle,
-                          ),
+                          Divider(height: 1, indent: 48, color: c.borderSubtle),
                       ],
                     ],
                   )
@@ -783,7 +801,11 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.lock_outline_rounded, size: 16, color: c.warning),
+                      Icon(
+                        Icons.lock_outline_rounded,
+                        size: 16,
+                        color: c.warning,
+                      ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
@@ -818,75 +840,69 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                     for (int i = 0; i < unlockedAllRows.length; i++) ...[
                       unlockedAllRows[i],
                       if (i < unlockedAllRows.length - 1)
-                        Divider(
-                          height: 1,
-                          indent: 48,
-                          color: c.borderSubtle,
-                        ),
+                        Divider(height: 1, indent: 48, color: c.borderSubtle),
                     ],
                   ],
                 ),
-              Divider(height: 1, color: c.borderSubtle),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: widget.onEditOwnerAndDetails,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: c.solidTint(c.accent, 0.16),
-                        foregroundColor: c.accent,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                      icon: const Icon(Icons.edit_rounded, size: 15),
-                      label: const Text('Edit Medical ID'),
-                    ),
-                    if (!_hideSensitive && _hasExpandableFields)
-                      TextButton.icon(
-                        onPressed: () => setState(
-                          () => _showFullDetails = !_showFullDetails,
+              if (hasMedicalFooterActions) ...[
+                Divider(height: 1, color: c.borderSubtle),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (!_hideSensitive && _hasExpandableFields)
+                        TextButton.icon(
+                          onPressed: () => setState(
+                            () => _showFullDetails = !_showFullDetails,
+                          ),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: Icon(
+                            _showFullDetails
+                                ? Icons.expand_less_rounded
+                                : Icons.expand_more_rounded,
+                            size: 17,
+                          ),
+                          label: Text(
+                            _showFullDetails
+                                ? 'Hide full details'
+                                : 'Show full details',
+                          ),
                         ),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
+                      if (_hasPinSet && _protectedRevealed)
+                        TextButton.icon(
+                          onPressed: () =>
+                              setState(() => _protectedRevealed = false),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(
+                            Icons.visibility_off_outlined,
+                            size: 15,
+                          ),
+                          label: const Text('Hide'),
                         ),
-                        icon: Icon(
-                          _showFullDetails
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                          size: 17,
+                      if (!_hideSensitive && _hasMedicalFields)
+                        TextButton.icon(
+                          onPressed: widget.onClearPersonalDetails,
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.danger,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 15,
+                          ),
+                          label: const Text('Clear'),
                         ),
-                        label: Text(
-                          _showFullDetails
-                              ? 'Hide full details'
-                              : 'Show full details',
-                        ),
-                      ),
-                    if (_hasPinSet && _protectedRevealed)
-                      TextButton.icon(
-                        onPressed: () =>
-                            setState(() => _protectedRevealed = false),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: const Icon(Icons.visibility_off_outlined, size: 15),
-                        label: const Text('Hide'),
-                      ),
-                    if (!_hideSensitive && _hasMedicalFields)
-                      TextButton.icon(
-                        onPressed: widget.onClearPersonalDetails,
-                        style: TextButton.styleFrom(
-                          foregroundColor: c.danger,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                        label: const Text('Clear'),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -903,13 +919,21 @@ class _IdentityTabViewState extends State<IdentityTabView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(15, 13, 15, 10),
+                padding: const EdgeInsets.fromLTRB(15, 11, 10, 10),
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.contact_emergency_outlined,
-                      size: 19,
-                      color: hasGuardian ? c.success : c.textMuted,
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: c.solidTint(c.info, 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.contact_emergency_outlined,
+                        size: 19,
+                        color: c.info,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -922,6 +946,27 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                           fontWeight: FontWeight.w800,
                           color: c.textPrimary,
                         ),
+                      ),
+                    ),
+                    Tooltip(
+                      message: hasGuardian ? 'Edit Guardian' : 'Add Guardian',
+                      child: TextButton.icon(
+                        key: const ValueKey<String>('identity_guardian_edit'),
+                        onPressed: widget.onEditGuardian,
+                        style: TextButton.styleFrom(
+                          foregroundColor: c.info,
+                          backgroundColor: c.solidTint(c.info, 0.12),
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        icon: Icon(
+                          hasGuardian
+                              ? Icons.edit_rounded
+                              : Icons.person_add_alt_1_rounded,
+                          size: 15,
+                        ),
+                        label: Text(hasGuardian ? 'Edit' : 'Add'),
                       ),
                     ),
                   ],
@@ -942,47 +987,28 @@ class _IdentityTabViewState extends State<IdentityTabView> {
                     for (int i = 0; i < guardianRows.length; i++) ...[
                       guardianRows[i],
                       if (i < guardianRows.length - 1)
-                        Divider(
-                          height: 1,
-                          indent: 48,
-                          color: c.borderSubtle,
-                        ),
+                        Divider(height: 1, indent: 48, color: c.borderSubtle),
                     ],
                   ],
                 ),
-              Divider(height: 1, color: c.borderSubtle),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: widget.onEditGuardian,
-                      style: FilledButton.styleFrom(
+              if (hasGuardian) ...[
+                Divider(height: 1, color: c.borderSubtle),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: widget.onClearGuardian,
+                      style: TextButton.styleFrom(
+                        foregroundColor: c.danger,
                         visualDensity: VisualDensity.compact,
                       ),
-                      icon: const Icon(
-                        Icons.person_add_alt_1_rounded,
-                        size: 15,
-                      ),
-                      label: Text(
-                        hasGuardian ? 'Edit Guardian' : 'Add Guardian',
-                      ),
+                      icon: const Icon(Icons.person_remove_rounded, size: 15),
+                      label: const Text('Remove'),
                     ),
-                    if (hasGuardian)
-                      TextButton.icon(
-                        onPressed: widget.onClearGuardian,
-                        style: TextButton.styleFrom(
-                          foregroundColor: c.danger,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        icon: const Icon(Icons.person_remove_rounded, size: 15),
-                        label: const Text('Remove'),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -1033,10 +1059,7 @@ class _NodeGraphicAvatar extends StatelessWidget {
           Container(
             width: size * 0.68,
             height: size * 0.68,
-            decoration: BoxDecoration(
-              color: v.bg,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: v.bg, shape: BoxShape.circle),
             child: Icon(v.icon, size: size * 0.38, color: Colors.white),
           ),
         ],

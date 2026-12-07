@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_sos/core/models/sos_message.dart';
 import 'package:offline_sos/core/network/mesh_router.dart';
+import 'package:offline_sos/core/storage/diagnostic_event_repository.dart';
 import 'package:offline_sos/core/storage/mesh_storage_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -121,6 +124,47 @@ void main() {
       expect(snap.autoDeleteDays, 15);
       expect(snap.deletedIds.contains('del-1'), isTrue);
       expect(snap.messages.map((e) => e.messageId).toList(), ['keep-1']);
+    });
+  });
+
+  group('PrefsDiagnosticEventRepository', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('automatically removes events at least 30 days old', () async {
+      final now = DateTime(2026, 12, 7, 12);
+      final oldEvent = DiagnosticEvent(
+        occurredAt: now.subtract(const Duration(days: 31)),
+        message: 'old',
+      );
+      final boundaryEvent = DiagnosticEvent(
+        occurredAt: now.subtract(const Duration(days: 30)),
+        message: 'boundary',
+      );
+      final recentEvent = DiagnosticEvent(
+        occurredAt: now.subtract(const Duration(days: 29)),
+        message: 'recent',
+      );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        PrefsDiagnosticEventRepository.storageKey,
+        jsonEncode([
+          oldEvent.toJson(),
+          boundaryEvent.toJson(),
+          recentEvent.toJson(),
+        ]),
+      );
+
+      final events = await PrefsDiagnosticEventRepository().loadRecentEvents(
+        now: now,
+      );
+
+      expect(events.map((event) => event.message), ['recent']);
+      final persisted = jsonDecode(
+        prefs.getString(PrefsDiagnosticEventRepository.storageKey)!,
+      ) as List<dynamic>;
+      expect(persisted, hasLength(1));
     });
   });
 }

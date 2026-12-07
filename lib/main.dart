@@ -16,6 +16,7 @@ import 'core/network/nearby_mesh_service.dart';
 import 'core/services/mesh_foreground_service.dart';
 import 'core/services/mesh_location_service.dart';
 import 'core/services/mesh_notification_service.dart';
+import 'core/storage/diagnostic_event_repository.dart';
 import 'core/storage/mesh_storage_repository.dart';
 import 'core/storage/prefs_settings_repository.dart';
 import 'core/ui/mesh_theme.dart';
@@ -299,6 +300,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   final MeshStorageRepository _storageRepository = PrefsMeshStorageRepository();
   final PrefsSettingsRepository _settingsRepository = PrefsSettingsRepository();
+  final PrefsDiagnosticEventRepository _diagnosticEventRepository =
+      PrefsDiagnosticEventRepository();
   final MeshForegroundService _foregroundService =
       const MeshForegroundService();
   final MeshNotificationService _notificationService =
@@ -368,7 +371,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   final Map<String, Set<String>> _syncedIdsPerPeer = {};
   String? _selectedTargetPeerId;
   String? _meshDiagnosticHint;
-  final List<String> _diagnosticEvents = [];
+  final List<DiagnosticEvent> _diagnosticEvents = [];
+  Future<void> _diagnosticPersistenceQueue = Future<void>.value();
+  bool _diagnosticHistoryLoaded = false;
 
   final List<SosMessage> _allMessages = [];
   final Set<String> _seenIds = {};
@@ -380,6 +385,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   Timer? _syncTimer;
   Timer? _archiveSweepTimer;
+  Timer? _diagnosticSweepTimer;
   Timer? _meshWatchdogTimer;
   dynamic _lastPosition;
   int _duplicatesDropped = 0;
@@ -417,6 +423,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         unawaited(_resumeMeshFromBackground());
       } else {
         unawaited(_sweepExpiredArchives());
+        unawaited(_sweepExpiredDiagnosticEvents());
         if (!_meshActive) {
           unawaited(_requestPermissionsAndStartMesh());
         }
@@ -429,6 +436,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     WidgetsBinding.instance.removeObserver(this);
     _syncTimer?.cancel();
     _archiveSweepTimer?.cancel();
+    _diagnosticSweepTimer?.cancel();
     _meshWatchdogTimer?.cancel();
     unawaited(_meshService.stopAll());
     super.dispose();
@@ -436,17 +444,100 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   void _log(String line) {
     debugPrint('[OfflineSOS] $line');
-    final now = DateTime.now();
-    final hh = now.hour.toString().padLeft(2, '0');
-    final mm = now.minute.toString().padLeft(2, '0');
-    final ss = now.second.toString().padLeft(2, '0');
-    _diagnosticEvents.insert(0, '[$hh:$mm:$ss] $line');
-    if (_diagnosticEvents.length > 60) {
-      _diagnosticEvents.removeRange(60, _diagnosticEvents.length);
+    _diagnosticEvents.insert(
+      0,
+      DiagnosticEvent(occurredAt: DateTime.now(), message: line),
+    );
+    _pruneDiagnosticEvents();
+    if (_diagnosticHistoryLoaded) _queueDiagnosticEventSave();
+  }
+
+  Future<void> _loadDiagnosticEventHistory() async {
+    List<DiagnosticEvent> savedEvents = [];
+    try {
+      savedEvents = await _diagnosticEventRepository.loadRecentEvents();
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[OfflineSOS] Could not load diagnostic event history: $error\n$stackTrace',
+      );
+    }
+
+    _diagnosticEvents
+      ..addAll(savedEvents)
+      ..sort((a, b) => b.occurredAt.compareTo(a.occurredAt));
+    _pruneDiagnosticEvents();
+    _diagnosticHistoryLoaded = true;
+    await _queueDiagnosticEventSave();
+    if (mounted) setState(() {});
+  }
+
+  void _pruneDiagnosticEvents({DateTime? now}) {
+    final currentTime = now ?? DateTime.now();
+    final cutoff = currentTime.subtract(
+      PrefsDiagnosticEventRepository.retentionPeriod,
+    );
+    _diagnosticEvents.removeWhere((event) => !event.occurredAt.isAfter(cutoff));
+    if (_diagnosticEvents.length >
+        PrefsDiagnosticEventRepository.maxStoredEvents) {
+      _diagnosticEvents.removeRange(
+        PrefsDiagnosticEventRepository.maxStoredEvents,
+        _diagnosticEvents.length,
+      );
     }
   }
 
+  Future<void> _queueDiagnosticEventWrite(Future<void> Function() operation) {
+    final nextWrite = _diagnosticPersistenceQueue.then((_) async {
+      try {
+        await operation();
+      } catch (error, stackTrace) {
+        debugPrint(
+          '[OfflineSOS] Could not persist diagnostic event history: '
+          '$error\n$stackTrace',
+        );
+      }
+    });
+    _diagnosticPersistenceQueue = nextWrite;
+    return nextWrite;
+  }
+
+  Future<void> _queueDiagnosticEventSave() {
+    return _queueDiagnosticEventWrite(
+      () => _diagnosticEventRepository.saveEvents(
+        List<DiagnosticEvent>.from(_diagnosticEvents),
+      ),
+    );
+  }
+
+  Future<void> _sweepExpiredDiagnosticEvents() async {
+    if (!_diagnosticHistoryLoaded) return;
+    final cutoff = DateTime.now().subtract(
+      PrefsDiagnosticEventRepository.retentionPeriod,
+    );
+    if (!_diagnosticEvents.any((event) => !event.occurredAt.isAfter(cutoff))) {
+      return;
+    }
+
+    var saved = false;
+    await _queueDiagnosticEventWrite(() async {
+      final retained = _diagnosticEvents
+          .where((event) => event.occurredAt.isAfter(cutoff))
+          .toList();
+      await _diagnosticEventRepository.saveEvents(retained);
+      _diagnosticEvents.removeWhere(
+        (event) => !event.occurredAt.isAfter(cutoff),
+      );
+      saved = true;
+    });
+    if (saved && mounted) setState(() {});
+  }
+
+  List<String> _formattedDiagnosticEvents() => _diagnosticEvents
+      .map((event) => event.displayText)
+      .toList(growable: false);
+
   Future<void> _initApp() async {
+    await _loadDiagnosticEventHistory();
     await _notificationService.initialize();
     await _loadDeviceName();
     await _loadSavedData();
@@ -460,6 +551,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     _archiveSweepTimer = Timer.periodic(const Duration(minutes: 15), (_) {
       unawaited(_sweepExpiredArchives());
     });
+    _diagnosticSweepTimer = Timer.periodic(const Duration(hours: 24), (_) {
+      unawaited(_sweepExpiredDiagnosticEvents());
+    });
     _meshWatchdogTimer = Timer.periodic(const Duration(seconds: 25), (_) {
       unawaited(_checkMeshWatchdog());
     });
@@ -472,8 +566,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
 
     final prefs = await SharedPreferences.getInstance();
-    final alreadyShown =
-        prefs.getBool(_prefCorePermissionIntroShown) ?? false;
+    final alreadyShown = prefs.getBool(_prefCorePermissionIntroShown) ?? false;
     var requestCorePermissions = false;
     if (!alreadyShown) {
       await prefs.setBool(_prefCorePermissionIntroShown, true);
@@ -557,7 +650,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   List<MeshTagItem> _allAvailableTags() {
     final builtIns = _builtInTags.map((b) {
       final hasOverride = _tagDefaultTextOverrides.containsKey(b.name);
-      final overrideText = hasOverride ? _tagDefaultTextOverrides[b.name]! : null;
+      final overrideText = hasOverride
+          ? _tagDefaultTextOverrides[b.name]!
+          : null;
       return MeshTagItem(
         name: b.name,
         subtitle: b.subtitle,
@@ -574,7 +669,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         presetMessages: b.presetMessages,
       );
     });
-    final customItems = List<MeshTagItem>.generate(_customTagEntries.length, (i) {
+    final customItems = List<MeshTagItem>.generate(_customTagEntries.length, (
+      i,
+    ) {
       final c = _customTagEntries[i];
       final routedAlert = _tagAlertOverrides.containsKey(c.name)
           ? _tagAlertOverrides[c.name]!
@@ -853,7 +950,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           });
 
           final nowMs = DateTime.now().millisecondsSinceEpoch;
-          final remSec = ((lockedUntilMs - nowMs) / 1000).ceil().clamp(1, 86400);
+          final remSec = ((lockedUntilMs - nowMs) / 1000).ceil().clamp(
+            1,
+            86400,
+          );
           final c = OfflineSosTheme.colorsOf(ctx);
           return AlertDialog(
             backgroundColor: c.surface,
@@ -1333,8 +1433,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             await Permission.bluetoothScan.isGranted &&
             await Permission.bluetoothConnect.isGranted &&
             await Permission.bluetoothAdvertise.isGranted;
-        final nearbyWifiGranted =
-            await Permission.nearbyWifiDevices.isGranted;
+        final nearbyWifiGranted = await Permission.nearbyWifiDevices.isGranted;
         final locGranted = await Permission.locationWhenInUse.isGranted;
         _bluetoothPermGranted = btGranted;
         _locationPermGranted = locGranted;
@@ -1343,8 +1442,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           if (mounted) {
             setState(() {
               _meshActive = false;
-              _meshDiagnosticHint =
-                  'Grant Bluetooth, Nearby Devices & Location permissions for peer scanning.';
+              _meshDiagnosticHint = 'Grant Bluetooth, Nearby Devices & Location permissions for peer scanning.';
             });
           }
           return;
@@ -1379,8 +1477,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       if (mounted) {
         setState(() {
           _meshActive = false;
-          _meshDiagnosticHint =
-              'Could not start peer scanner. Check Bluetooth, Wi-Fi & Location.';
+          _meshDiagnosticHint = 'Could not start peer scanner. Check Bluetooth, Wi-Fi & Location.';
         });
       }
     }
@@ -1457,8 +1554,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       }
 
       final historyItem = MeshHistorySyncItem.fromBytes(bytes);
-      final rawIncoming =
-          historyItem?.message ?? SosMessage.fromBytes(bytes);
+      final rawIncoming = historyItem?.message ?? SosMessage.fromBytes(bytes);
       if (rawIncoming == null || rawIncoming.messageId.isEmpty) return;
 
       final decision = MeshRouter.evaluateIncoming(
@@ -1560,10 +1656,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                     color: Color(0xFFFF512F),
                   ),
                   title: const Text('Alerts only'),
-                  onTap: () => Navigator.pop(
-                    context,
-                    _MissedHistoryChoice.alertsOnly,
-                  ),
+                  onTap: () =>
+                      Navigator.pop(context, _MissedHistoryChoice.alertsOnly),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1572,10 +1666,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                     color: Color(0xFF0EA5E9),
                   ),
                   title: const Text('Chats only'),
-                  onTap: () => Navigator.pop(
-                    context,
-                    _MissedHistoryChoice.chatsOnly,
-                  ),
+                  onTap: () =>
+                      Navigator.pop(context, _MissedHistoryChoice.chatsOnly),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1584,19 +1676,15 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                     color: Color(0xFF8B5CF6),
                   ),
                   title: const Text('Alerts and chats'),
-                  onTap: () => Navigator.pop(
-                    context,
-                    _MissedHistoryChoice.both,
-                  ),
+                  onTap: () =>
+                      Navigator.pop(context, _MissedHistoryChoice.both),
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   leading: const Icon(Icons.close_rounded),
                   title: const Text('Nothing'),
-                  onTap: () => Navigator.pop(
-                    context,
-                    _MissedHistoryChoice.nothing,
-                  ),
+                  onTap: () =>
+                      Navigator.pop(context, _MissedHistoryChoice.nothing),
                 ),
               ],
             ),
@@ -1653,8 +1741,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     if (peerLabel == null) return;
 
     final selectedMessages = _allMessages.where((message) {
-      if (message.isArchived ||
-          _deletedIds.contains(message.messageId)) {
+      if (message.isArchived || _deletedIds.contains(message.messageId)) {
         return false;
       }
       if (message.isDirect) {
@@ -1914,9 +2001,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     final editableIdx = gridIdx - 2;
     if (editableIdx < 0 || editableIdx >= _editableHomeSlots.length) return;
     final previousTag = _editableHomeSlots[editableIdx];
-    final available = _allAvailableTags()
-        .where((t) => !t.isFixed)
-        .toList();
+    final available = _allAvailableTags().where((t) => !t.isFixed).toList();
 
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -2141,7 +2226,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
 
   Future<void> _openCategoryArchiveSheet() async {
     final activeForSubTab = _allMessages
-        .where((m) => !m.isArchived && _messageIsAlert(m) == (_messagesSubTab == 1))
+        .where(
+          (m) => !m.isArchived && _messageIsAlert(m) == (_messagesSubTab == 1),
+        )
         .toList();
     final counts = <String, int>{};
     for (final m in activeForSubTab) {
@@ -2330,9 +2417,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     if (matchedPeerId != null) {
       _showSnack('Direct reply to ${item.senderNode}');
     } else {
-      _showSnack(
-        '${item.senderNode} offline — replying to mesh chat',
-      );
+      _showSnack('${item.senderNode} offline — replying to mesh chat');
     }
   }
 
@@ -2373,8 +2458,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
 
     final now = DateTime.now();
-    final useDirect =
-        peerId != null && _connectedPeers.containsKey(peerId);
+    final useDirect = peerId != null && _connectedPeers.containsKey(peerId);
     final targetLabel = useDirect ? _connectedPeers[peerId] : null;
     final msg = SosMessage(
       messageId:
@@ -2431,43 +2515,10 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
   }
 
   Future<bool> _requirePinForCustomRouting() async {
-    if (_hasPinSet()) {
-      return _ensureIdentityUnlocked(
-        reason: 'Enter your 4-digit PIN to switch Alert / Chat routing for custom tags.',
-      );
-    }
-    final wantSetPin = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: OfflineSosTheme.surfaceOf(ctx),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-        ),
-        title: const Text('PIN Required'),
-        content: const Text(
-          'Custom tags default to Chat. Set a 4-digit PIN first to switch custom tags between Alert and Chat.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Set PIN'),
-          ),
-        ],
-      ),
+    if (!_hasPinSet()) return true;
+    return _ensureIdentityUnlocked(
+      reason: 'Enter your 4-digit PIN to switch Alert / Chat routing for custom tags.',
     );
-    if (wantSetPin == true && mounted) {
-      await _openSetOrChangePinDialog();
-      if (_hasPinSet() && mounted) {
-        return _ensureIdentityUnlocked(
-          reason: 'Enter your 4-digit PIN to confirm custom tag routing.',
-        );
-      }
-    }
-    return false;
   }
 
   Future<String?> _openAddOrEditTagDialog({MeshTagItem? existing}) async {
@@ -2748,12 +2799,16 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
                           value: isAlert,
                           contentPadding: EdgeInsets.zero,
                           secondary: Icon(
-                            Icons.lock_outline_rounded,
+                            _hasPinSet()
+                                ? Icons.lock_outline_rounded
+                                : Icons.warning_amber_rounded,
                             size: 18,
                             color: isAlert ? c.accent : c.info,
                           ),
-                          title: const Text(
-                            'Send as Emergency Alert (PIN)',
+                          title: Text(
+                            _hasPinSet()
+                                ? 'Send as Emergency Alert (PIN)'
+                                : 'Send as Emergency Alert',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w700,
@@ -2810,9 +2865,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
         _tagDefaultTextOverrides[existing.name] = editedText;
       }
       await _settingsRepository.saveTagAlertMap(_tagAlertOverrides);
-      await _settingsRepository.saveTagDefaultTextMap(
-        _tagDefaultTextOverrides,
-      );
+      await _settingsRepository.saveTagDefaultTextMap(_tagDefaultTextOverrides);
       if (mounted) setState(() {});
       _showSnack('${existing.name} preset saved');
       return existing.name;
@@ -2823,7 +2876,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       _showSnack('Tag name cannot be empty');
       return null;
     }
-    if (_builtInTags.any((b) => b.name.toLowerCase() == cleanName.toLowerCase())) {
+    if (_builtInTags.any(
+      (b) => b.name.toLowerCase() == cleanName.toLowerCase(),
+    )) {
       _showSnack('Built-in tag "$cleanName" already exists');
       return null;
     }
@@ -2910,11 +2965,74 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           bluetoothOn: _bluetoothOn,
           locationOn: _locationOn,
           hasLocationFix: _lastPosition != null,
-          diagnosticEvents: List<String>.from(_diagnosticEvents),
+          diagnosticEvents: _formattedDiagnosticEvents(),
           onRestartMesh: _restartMeshSession,
+          onClearEvents: _clearDiagnosticEvents,
         ),
       ),
     );
+  }
+
+  Future<bool> _authorizeDiagnosticDeletion() async {
+    if (!_hasPinSet()) return true;
+    return _ensureIdentityUnlocked(
+      reason: 'Enter your PIN to manually delete diagnostic events.',
+    );
+  }
+
+  Future<List<String>?> _clearDiagnosticEvents() async {
+    if (_diagnosticEvents.isEmpty) return null;
+    if (!await _authorizeDiagnosticDeletion() || !mounted) return null;
+
+    final confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: OfflineSosTheme.surfaceOf(ctx),
+            title: const Text('Clear all recent events?'),
+            content: const Text(
+              'This permanently removes the diagnostic event history stored '
+              'on this device.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: OfflineSosTheme.colorsOf(ctx).danger,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Clear all'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed || !mounted) return null;
+
+    final cutoff = DateTime.now();
+    var saved = false;
+    await _queueDiagnosticEventWrite(() async {
+      final eventsToKeep = _diagnosticEvents
+          .where((event) => event.occurredAt.isAfter(cutoff))
+          .toList();
+      await _diagnosticEventRepository.saveEvents(eventsToKeep);
+      _diagnosticEvents.removeWhere(
+        (event) => !event.occurredAt.isAfter(cutoff),
+      );
+      saved = true;
+    });
+    if (!saved) {
+      if (mounted) _showSnack('Could not clear recent events. Try again.');
+      return null;
+    }
+    if (!mounted) return null;
+    setState(() {});
+    _showSnack('Recent events cleared');
+    return _formattedDiagnosticEvents();
   }
 
   /// Guards permission_handler calls on non-mobile platforms (e.g. widget tests).
@@ -3056,8 +3174,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     }
 
     try {
-      final opened =
-          await _platformChannel.invokeMethod<bool>(method) ?? false;
+      final opened = await _platformChannel.invokeMethod<bool>(method) ?? false;
       if (!opened && mounted) {
         _showSnack('Could not open $label settings');
       }
@@ -3163,7 +3280,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
       onCopyGps: item.includesLocation && item.lat != null && item.lng != null
           ? () => _copyMessageGps(item)
           : null,
-      onReply: !allowArchiveSelection && item.senderNode != _effectiveDisplayName()
+      onReply:
+          !allowArchiveSelection && item.senderNode != _effectiveDisplayName()
           ? () => _replyToMessage(item)
           : null,
     );
@@ -3175,6 +3293,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
     final isDark = widget.isDark;
     final scale = _textScale;
     final bottomInset = MediaQuery.of(context).padding.bottom;
+    final useNavigationRail = MediaQuery.sizeOf(context).width >= 840;
 
     final activeAlertsList = _allMessages
         .where((m) => !m.isArchived && _messageIsAlert(m))
@@ -3212,10 +3331,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           onSelectTag: (name) => setState(() => _selectedTagName = name),
           onOpenSlotPicker: _openSlotPicker,
           onRetryMesh: _restartMeshSession,
-          onSend: () => _sendSos(
-            attachLocation: true,
-            forceMeshBroadcast: true,
-          ),
+          onSend: () =>
+              _sendSos(attachLocation: true, forceMeshBroadcast: true),
         );
         break;
       case 1:
@@ -3278,9 +3395,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           bottomInset: bottomInset,
           autoDeleteDays: _autoDeleteDays,
           retentionOptions: _retentionOptions,
+          allMessages: _allMessages,
           archivedItems: archivedItems,
           selectedArchiveIds: _selectedArchiveIds,
-          totalStoredCount: _allMessages.length,
           storageBytes: storageBytes,
           unreadIds: _unreadMessageIds,
           tagFor: _tagFor,
@@ -3308,9 +3425,8 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           },
           onRestoreArchiveIds: _restoreArchiveIds,
           onDeleteArchiveIds: _confirmAndDeleteMessages,
-          onClearAllArchive: () => _confirmAndDeleteMessages(
-            archivedItems.map((m) => m.messageId),
-          ),
+          onClearAllArchive: () =>
+              _confirmAndDeleteMessages(archivedItems.map((m) => m.messageId)),
         );
         break;
       case 3:
@@ -3367,6 +3483,7 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           backgroundModeEnabled: _backgroundModeEnabled,
           textScale: _textScale,
           displayFormats: _displayFormats,
+          hasPinSet: _hasPinSet(),
           allTags: _allAvailableTags(),
           builtInTagNames: _builtInTags.map((b) => b.name).toList(),
           isAlertTag: _isAlertTag,
@@ -3378,8 +3495,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           storedMessageCount: _allMessages.length,
           storageBytes: storageBytes,
           duplicatesDropped: _duplicatesDropped,
-          diagnosticEvents: List<String>.from(_diagnosticEvents),
+          diagnosticEvents: _formattedDiagnosticEvents(),
           onOpenDiagnostics: _openDiagnosticsScreen,
+          onClearDiagnosticEvents: _clearDiagnosticEvents,
           onRestartMesh: _restartMeshSession,
           onOpenPermissions: _openPermissionsSettings,
           onLoadPermissions: _inspectAllPermissions,
@@ -3414,7 +3532,9 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
             }
           },
           onChangeTextScale: (val) async {
-            final rounded = double.parse(val.clamp(0.50, 2.00).toStringAsFixed(2));
+            final rounded = double.parse(
+              val.clamp(0.50, 2.00).toStringAsFixed(2),
+            );
             setState(() => _textScale = rounded);
             final prefs = await SharedPreferences.getInstance();
             await prefs.setDouble(_prefTextScale, rounded);
@@ -3554,89 +3674,178 @@ class _MeshHomeScreenState extends State<MeshHomeScreen>
           ),
         ],
       ),
-      body: currentBody,
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(color: colors.border),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: List.generate(navItems.length, (idx) {
-              final item = navItems[idx];
-              final selected = _mainTab == idx;
-              return Tooltip(
-                message: item.label,
-                child: Semantics(
-                  label: item.label,
-                  button: true,
-                  selected: selected,
-                  child: InkWell(
+      body: Row(
+        children: [
+          if (useNavigationRail)
+            NavigationRail(
+              backgroundColor: colors.surface,
+              selectedIndex: _mainTab,
+              labelType: NavigationRailLabelType.all,
+              minWidth: 76,
+              onDestinationSelected: _handleMainTabSelection,
+              selectedLabelTextStyle: TextStyle(
+                color: colors.accent,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+              unselectedLabelTextStyle: TextStyle(
+                color: colors.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+              destinations: List.generate(navItems.length, (idx) {
+                final item = navItems[idx];
+                Widget iconFor(bool selected) => Tooltip(
+                  message: item.label,
+                  child: Container(
                     key: ValueKey<String>(
                       'nav_tab_${item.label.toLowerCase()}',
                     ),
-                    borderRadius: BorderRadius.circular(24),
-                    onTap: () {
-                      if (idx == 1) {
-                        _unreadMessageIds.clear();
-                      }
-                      setState(() => _mainTab = idx);
-                      if (idx == 1) {
-                        unawaited(_maybePromptForMissedHistory());
-                      } else if (idx == 4) {
-                        unawaited(_showSettingsReminderOnce());
-                      }
-                    },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      width: 46,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: selected ? colors.accent : Colors.transparent,
-                      ),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          Icon(
-                            item.icon,
-                            size: 22,
-                            color: selected ? Colors.white : colors.textMuted,
-                          ),
-                          if (item.badgeCount > 0 && !selected)
-                            Positioned(
-                              top: 7,
-                              right: 8,
-                              child: Container(
-                                width: 8,
-                                height: 8,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: colors.danger,
-                                  border: Border.all(
-                                    color: colors.surface,
-                                    width: 1.5,
-                                  ),
+                    width: 46,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected ? colors.accent : Colors.transparent,
+                    ),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Icon(
+                          item.icon,
+                          color: selected ? Colors.white : colors.textMuted,
+                        ),
+                        if (item.badgeCount > 0 && !selected)
+                          Positioned(
+                            top: 5,
+                            right: 7,
+                            child: Container(
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: colors.danger,
+                                border: Border.all(
+                                  color: colors.surface,
+                                  width: 1.5,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
-                ),
-              );
-            }),
+                );
+
+                return NavigationRailDestination(
+                  icon: iconFor(false),
+                  selectedIcon: iconFor(true),
+                  label: Text(item.label),
+                );
+              }),
+            ),
+          Expanded(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1200),
+                child: currentBody,
+              ),
+            ),
           ),
-        ),
+        ],
       ),
+      bottomNavigationBar: useNavigationRail
+          ? null
+          : SafeArea(
+              top: false,
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: List.generate(navItems.length, (idx) {
+                    final item = navItems[idx];
+                    final selected = _mainTab == idx;
+                    return Tooltip(
+                      message: item.label,
+                      child: Semantics(
+                        label: item.label,
+                        button: true,
+                        selected: selected,
+                        child: InkWell(
+                          key: ValueKey<String>(
+                            'nav_tab_${item.label.toLowerCase()}',
+                          ),
+                          borderRadius: BorderRadius.circular(24),
+                          onTap: () => _handleMainTabSelection(idx),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            width: 46,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: selected
+                                  ? colors.accent
+                                  : Colors.transparent,
+                            ),
+                            child: Stack(
+                              alignment: Alignment.center,
+                              children: [
+                                Icon(
+                                  item.icon,
+                                  size: 22,
+                                  color: selected
+                                      ? Colors.white
+                                      : colors.textMuted,
+                                ),
+                                if (item.badgeCount > 0 && !selected)
+                                  Positioned(
+                                    top: 7,
+                                    right: 8,
+                                    child: Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: colors.danger,
+                                        border: Border.all(
+                                          color: colors.surface,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+            ),
     );
+  }
+
+  void _handleMainTabSelection(int idx) {
+    if (idx == 1) {
+      _unreadMessageIds.clear();
+    }
+    setState(() => _mainTab = idx);
+    if (idx == 1) {
+      unawaited(_maybePromptForMissedHistory());
+    } else if (idx == 4) {
+      unawaited(_showSettingsReminderOnce());
+    }
   }
 
   Widget _buildHeaderCircleButton({

@@ -24,6 +24,7 @@ class MeshDiagnosticsScreen extends StatelessWidget {
   final bool hasLocationFix;
   final List<String> diagnosticEvents;
   final Future<void> Function() onRestartMesh;
+  final Future<List<String>?> Function() onClearEvents;
 
   const MeshDiagnosticsScreen({
     super.key,
@@ -43,6 +44,7 @@ class MeshDiagnosticsScreen extends StatelessWidget {
     required this.hasLocationFix,
     required this.diagnosticEvents,
     required this.onRestartMesh,
+    required this.onClearEvents,
   });
 
   @override
@@ -72,9 +74,7 @@ class MeshDiagnosticsScreen extends StatelessWidget {
               onPressed: () {
                 onRestartMesh();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Mesh scan restarted'),
-                  ),
+                  const SnackBar(content: Text('Mesh scan restarted')),
                 );
               },
               icon: const Icon(Icons.refresh_rounded, size: 20),
@@ -169,9 +169,7 @@ class MeshDiagnosticsScreen extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: c.solidTint(c.warning, 0.14),
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: c.solidBorder(c.warning, 0.4),
-                      ),
+                      border: Border.all(color: c.solidBorder(c.warning, 0.4)),
                     ),
                     child: Row(
                       children: [
@@ -215,9 +213,7 @@ class MeshDiagnosticsScreen extends StatelessWidget {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          meshActive
-                              ? 'Searching for nearby devices…'
-                              : 'Scanner paused until radio permissions are enabled.',
+                          meshActive ? 'Searching for nearby devices…' : 'Scanner paused until radio permissions are enabled.',
                           style: TextStyle(
                             fontSize: 13,
                             color: c.textSecondary,
@@ -283,7 +279,10 @@ class MeshDiagnosticsScreen extends StatelessWidget {
           ),
 
           const SizedBox(height: 18),
-          _CollapsibleRecentEventsSection(events: diagnosticEvents),
+          _CollapsibleRecentEventsSection(
+            events: diagnosticEvents,
+            onClearEvents: onClearEvents,
+          ),
         ],
       ),
     );
@@ -292,8 +291,12 @@ class MeshDiagnosticsScreen extends StatelessWidget {
 
 class _CollapsibleRecentEventsSection extends StatefulWidget {
   final List<String> events;
+  final Future<List<String>?> Function() onClearEvents;
 
-  const _CollapsibleRecentEventsSection({required this.events});
+  const _CollapsibleRecentEventsSection({
+    required this.events,
+    required this.onClearEvents,
+  });
 
   @override
   State<_CollapsibleRecentEventsSection> createState() =>
@@ -303,11 +306,32 @@ class _CollapsibleRecentEventsSection extends StatefulWidget {
 class _CollapsibleRecentEventsSectionState
     extends State<_CollapsibleRecentEventsSection> {
   bool _expanded = false;
+  late List<String> _events;
+
+  @override
+  void initState() {
+    super.initState();
+    _events = List<String>.from(widget.events);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CollapsibleRecentEventsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.events != oldWidget.events) {
+      _events = List<String>.from(widget.events);
+    }
+  }
+
+  Future<void> _clearEvents() async {
+    final events = await widget.onClearEvents();
+    if (events == null || !mounted) return;
+    setState(() => _events = events);
+  }
 
   @override
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
-    final recent = widget.events.take(10).toList();
+    final recent = _events.take(10).toList();
 
     return Container(
       decoration: BoxDecoration(
@@ -338,7 +362,25 @@ class _CollapsibleRecentEventsSectionState
                       ),
                     ),
                   ),
+                  TextButton.icon(
+                    key: const ValueKey<String>('diagnostics_clear_all_events'),
+                    onPressed: _events.isEmpty ? null : _clearEvents,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 15),
+                    label: const Text('Clear all'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: c.danger,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   Container(
+                    key: const ValueKey<String>('diagnostics_event_count'),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
                       vertical: 3,
@@ -348,7 +390,7 @@ class _CollapsibleRecentEventsSectionState
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      '${widget.events.length}',
+                      '${_events.length}',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -428,10 +470,7 @@ class _ConnectedPeerRow extends StatelessWidget {
   final String name;
   final Color onSuccessColor;
 
-  const _ConnectedPeerRow({
-    required this.name,
-    required this.onSuccessColor,
-  });
+  const _ConnectedPeerRow({required this.name, required this.onSuccessColor});
 
   @override
   Widget build(BuildContext context) {

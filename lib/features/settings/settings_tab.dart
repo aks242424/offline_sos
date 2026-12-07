@@ -33,6 +33,7 @@ class SettingsTabView extends StatefulWidget {
   final bool backgroundModeEnabled;
   final double textScale;
   final MeshDisplayFormats displayFormats;
+  final bool hasPinSet;
   final List<MeshTagItem> allTags;
   final List<String> builtInTagNames;
   final bool Function(String tagName) isAlertTag;
@@ -46,6 +47,7 @@ class SettingsTabView extends StatefulWidget {
   final int duplicatesDropped;
   final List<String> diagnosticEvents;
   final VoidCallback? onOpenDiagnostics;
+  final Future<List<String>?> Function()? onClearDiagnosticEvents;
   final Future<void> Function()? onRestartMesh;
   final Future<void> Function()? onOpenPermissions;
   final Future<List<MeshPermissionItem>> Function()? onLoadPermissions;
@@ -72,6 +74,7 @@ class SettingsTabView extends StatefulWidget {
     required this.backgroundModeEnabled,
     required this.textScale,
     this.displayFormats = MeshDisplayFormats.defaults,
+    this.hasPinSet = false,
     required this.allTags,
     required this.builtInTagNames,
     required this.isAlertTag,
@@ -85,6 +88,7 @@ class SettingsTabView extends StatefulWidget {
     this.duplicatesDropped = 0,
     this.diagnosticEvents = const [],
     this.onOpenDiagnostics,
+    this.onClearDiagnosticEvents,
     this.onRestartMesh,
     this.onOpenPermissions,
     this.onLoadPermissions,
@@ -142,19 +146,11 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         title: 'Alerts + Messages',
         icon: Icons.notifications_active_rounded,
       ),
-      (
-        id: 'alerts',
-        title: 'Only Alerts',
-        icon: Icons.warning_amber_rounded,
-      ),
-      (
-        id: 'messages',
-        title: 'Only Messages',
-        icon: Icons.forum_rounded,
-      ),
+      (id: 'alerts', title: 'Only Alerts', icon: Icons.warning_amber_rounded),
+      (id: 'messages', title: 'Only Messages', icon: Icons.forum_rounded),
       (
         id: 'off',
-        title: 'Muted (PIN)',
+        title: widget.hasPinSet ? 'Muted (PIN)' : 'Muted',
         icon: Icons.notifications_off_rounded,
       ),
     ];
@@ -1020,10 +1016,8 @@ class _SettingsTabViewState extends State<SettingsTabView> {
   }
 
   Future<void> _openStorageAndLogDialog(BuildContext context) async {
-    final kbRaw = widget.storageBytes / 1024;
-    final kbUsed = kbRaw.toStringAsFixed(1);
-    final ratio = (kbRaw / 512.0).clamp(0.0, 1.0);
     bool showActivityLog = false;
+    var diagnosticEvents = List<String>.from(widget.diagnosticEvents);
 
     await showDialog<void>(
       context: context,
@@ -1034,23 +1028,12 @@ class _SettingsTabViewState extends State<SettingsTabView> {
             icon: Icons.storage_rounded,
             iconColor: c.info,
             title: 'Storage & Activity',
-            subtitle: '$kbUsed / 512 KB local mesh quota',
+            subtitle:
+                '${formatStorageSize(widget.storageBytes)} stored locally',
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: LinearProgressIndicator(
-                    value: widget.storageBytes == 0 ? 0.02 : ratio,
-                    minHeight: 6,
-                    backgroundColor: c.surfaceMuted,
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      ratio > 0.8 ? c.warning : c.info,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -1066,7 +1049,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                       child: _StorageSheetStat(
                         icon: Icons.sd_storage_outlined,
                         label: 'Used Space',
-                        value: '$kbUsed KB',
+                        value: formatStorageSize(widget.storageBytes),
                         color: c.success,
                       ),
                     ),
@@ -1091,56 +1074,104 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () =>
-                            setDialog(() => showActivityLog = !showActivityLog),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 12,
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.history_rounded,
-                                size: 17,
-                                color: c.info,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Recent Events',
-                                  style: TextStyle(
-                                    fontSize: 13 * widget.scale,
-                                    fontWeight: FontWeight.w800,
-                                    color: c.textPrimary,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => setDialog(
+                                  () => showActivityLog = !showActivityLog,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.history_rounded,
+                                        size: 17,
+                                        color: c.info,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Recent Events',
+                                          style: TextStyle(
+                                            fontSize: 13 * widget.scale,
+                                            fontWeight: FontWeight.w800,
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${diagnosticEvents.length}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: c.textMuted,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        showActivityLog
+                                            ? Icons.expand_less_rounded
+                                            : Icons.expand_more_rounded,
+                                        size: 19,
+                                        color: c.textMuted,
+                                      ),
+                                    ],
                                   ),
                                 ),
                               ),
-                              Text(
-                                '${widget.diagnosticEvents.length}',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: c.textMuted,
+                            ),
+                            if (widget.onClearDiagnosticEvents != null)
+                              TextButton(
+                                key: const ValueKey<String>(
+                                  'settings_clear_all_events',
                                 ),
+                                onPressed: diagnosticEvents.isEmpty
+                                    ? null
+                                    : () async {
+                                        final updatedEvents = await widget
+                                            .onClearDiagnosticEvents!
+                                            .call();
+                                        if (updatedEvents != null) {
+                                          setDialog(
+                                            () => diagnosticEvents =
+                                                List<String>.from(
+                                                  updatedEvents,
+                                                ),
+                                          );
+                                        }
+                                      },
+                                style: TextButton.styleFrom(
+                                  foregroundColor: c.danger,
+                                  minimumSize: Size.zero,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 6,
+                                  ),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  textStyle: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                child: const Text('Clear all'),
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                showActivityLog
-                                    ? Icons.expand_less_rounded
-                                    : Icons.expand_more_rounded,
-                                size: 19,
-                                color: c.textMuted,
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
                       if (showActivityLog) ...[
                         Divider(height: 1, color: c.borderSubtle),
-                        if (widget.diagnosticEvents.isEmpty)
+                        if (diagnosticEvents.isEmpty)
                           Padding(
                             padding: const EdgeInsets.all(14),
                             child: Text(
@@ -1153,13 +1184,8 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                             constraints: const BoxConstraints(maxHeight: 180),
                             child: ListView.separated(
                               shrinkWrap: true,
-                              padding: const EdgeInsets.fromLTRB(
-                                14,
-                                6,
-                                14,
-                                10,
-                              ),
-                              itemCount: widget.diagnosticEvents.length,
+                              padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
+                              itemCount: diagnosticEvents.length,
                               separatorBuilder: (_, _) =>
                                   Divider(height: 1, color: c.borderSubtle),
                               itemBuilder: (_, i) => Padding(
@@ -1183,7 +1209,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
                                     const SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        widget.diagnosticEvents[i],
+                                        diagnosticEvents[i],
                                         style: TextStyle(
                                           fontSize: 12 * widget.scale,
                                           height: 1.35,
@@ -1212,7 +1238,6 @@ class _SettingsTabViewState extends State<SettingsTabView> {
   Widget build(BuildContext context) {
     final c = OfflineSosTheme.colorsOf(context);
     final s = widget.scale;
-    final kbUsed = (widget.storageBytes / 1024).toStringAsFixed(1);
 
     final generalRows = <_PreferenceItem>[
       _PreferenceItem(
@@ -1317,7 +1342,7 @@ class _SettingsTabViewState extends State<SettingsTabView> {
         title: 'Storage & Activity',
         subtitle:
             '${widget.storedMessageCount} msgs · ${widget.duplicatesDropped} dropped',
-        valueText: '$kbUsed KB',
+        valueText: formatStorageSize(widget.storageBytes),
         keywords: 'storage bytes packets log activity',
         onTap: () => _openStorageAndLogDialog(context),
       ),
@@ -1861,9 +1886,7 @@ class _PermissionStatusTile extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.surfaceSecondary,
         borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: c.solidBorder(item.color, 0.38),
-        ),
+        border: Border.all(color: c.solidBorder(item.color, 0.38)),
       ),
       child: Row(
         children: [

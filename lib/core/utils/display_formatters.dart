@@ -1,23 +1,25 @@
 import 'package:flutter/foundation.dart';
 
-enum MeshDateFormat {
-  ddMmmYy,
-  ddMmmYyyy,
-  ddMmYySlash,
-  isoYyyyMmDd,
+String formatStorageSize(int bytes) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  if (bytes < 1024) return '$bytes B';
+
+  var size = bytes.toDouble();
+  var unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex++;
+  }
+
+  final decimals = size >= 100 ? 0 : 1;
+  return '${size.toStringAsFixed(decimals)} ${units[unitIndex]}';
 }
 
-enum MeshTimeFormat {
-  h12AmPm,
-  h24,
-}
+enum MeshDateFormat { ddMmmYy, ddMmmYyyy, ddMmYySlash, isoYyyyMmDd }
 
-enum MeshLocationFormat {
-  decimal4,
-  decimal5,
-  compass,
-  dms,
-}
+enum MeshTimeFormat { h12AmPm, h24 }
+
+enum MeshLocationFormat { decimal4, decimal5, compass, dms }
 
 /// Local-only display format preferences for message dates, times, and GPS coordinates.
 /// Network packets transmit raw ISO timestamps and numeric lat/lng so sender and receiver

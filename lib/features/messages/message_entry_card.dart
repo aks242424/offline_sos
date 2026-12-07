@@ -319,7 +319,10 @@ class MessageEntryCard extends StatelessWidget {
                         style: OutlinedButton.styleFrom(
                           foregroundColor: sc.danger,
                         ),
-                        icon: const Icon(Icons.delete_forever_rounded, size: 17),
+                        icon: const Icon(
+                          Icons.delete_forever_rounded,
+                          size: 17,
+                        ),
                         label: const Text('Delete'),
                       ),
                   ],
@@ -369,7 +372,9 @@ class MessageEntryCard extends StatelessWidget {
       alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.86,
+          maxWidth: (MediaQuery.sizeOf(context).width * 0.86)
+              .clamp(0.0, 760.0)
+              .toDouble(),
         ),
         child: GestureDetector(
           onLongPress: showCheckbox
