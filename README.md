@@ -162,6 +162,12 @@ flutter build apk --release --split-per-abi
 
 This creates architecture-specific APKs in `build/app/outputs/flutter-apk/`, named `Offline-SOS-v<version>-<abi>.apk` for supported ABIs.
 
+For an obfuscated split release without native ELF debug-symbol warnings:
+
+```bash
+flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/app/outputs/symbols --extra-gen-snapshot-options=--strip
+```
+
 ### Single release APK
 
 ```bash

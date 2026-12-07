@@ -11,11 +11,11 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^2.0.0
   nearby_connections: ^4.3.0
   geolocator: ^14.2.0
   shared_preferences: ^2.5.6
-  permission_handler: ^13.1.0
+  permission_handler: ^13.1.1
   device_info_plus: ^13.3.0
   flutter_local_notifications: ^23.0.4
   flutter_foreground_task: ^11.0.3
